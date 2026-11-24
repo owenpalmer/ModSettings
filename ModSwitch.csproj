@@ -3,6 +3,7 @@
     <AssemblyName>ModSwitch</AssemblyName>
     <RootNamespace>SoDMods.ModSwitch</RootNamespace>
     <Version>0.1.0</Version>
+    <Description>Applies the Mods tab&apos;s on/off switches when the game starts</Description>
     <!-- A preloader patcher: deploy.sh installs it into BepInEx/patchers/ instead of plugins/ -->
     <BepInExFolder>patchers</BepInExFolder>
   </PropertyGroup>

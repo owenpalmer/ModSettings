@@ -32,7 +32,7 @@ internal static class SwitchState
 
     public sealed class PluginMeta
     {
-        public string Guid, Name, Version;
+        public string Guid, Name, Version, Description; // Description: the assembly's [AssemblyDescription]
         public readonly List<string> HardDependencies = new();
     }
 
@@ -83,6 +83,9 @@ internal static class SwitchState
         }
         using (assembly)
         {
+            string description = assembly.CustomAttributes
+                .FirstOrDefault(a => a.AttributeType.FullName == "System.Reflection.AssemblyDescriptionAttribute")?
+                .ConstructorArguments.FirstOrDefault().Value as string;
             foreach (TypeDefinition type in assembly.MainModule.Types)
             {
                 CustomAttribute plugin = type.CustomAttributes.FirstOrDefault(a => a.AttributeType.FullName == "BepInEx.BepInPlugin");
@@ -93,6 +96,7 @@ internal static class SwitchState
                     Guid = plugin.ConstructorArguments[0].Value as string,
                     Name = plugin.ConstructorArguments[1].Value as string,
                     Version = plugin.ConstructorArguments[2].Value as string,
+                    Description = description,
                 };
                 if (string.IsNullOrEmpty(meta.Guid))
                     continue;
@@ -172,6 +176,9 @@ internal static class SwitchState
         }
         return sb.Append('"').ToString();
     }
+
+    /// <summary>Parses JSON into Dictionary&lt;string, object&gt; / List&lt;object&gt; / string / double / bool / null.</summary>
+    public static object ParseJson(string text) => new Json(text).Parse();
 
     /// <summary>Minimal JSON reader (objects, arrays, strings, numbers, true/false/null): no JSON library
     /// is safe to load this early.</summary>
