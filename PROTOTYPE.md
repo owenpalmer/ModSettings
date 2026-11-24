@@ -1,6 +1,6 @@
 # Mods tab — live prototype log
 
-Built live in the running game through DevBridge (`sod eval`), verified on screen step by step.
+Built live in the running game through SodDev, then called DevBridge (`sod eval`), verified on screen step by step.
 Each section is proven code + what we learned. This becomes the ModSettings plugin.
 
 ## Settings window anatomy (PfUiOptions, class UiOptions : KAUI)
