@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>ModSwitch</AssemblyName>
+    <RootNamespace>SoDMods.ModSwitch</RootNamespace>
+    <Version>0.1.0</Version>
+    <!-- A preloader patcher: deploy.sh installs it into BepInEx/patchers/ instead of plugins/ -->
+    <BepInExFolder>patchers</BepInExFolder>
+  </PropertyGroup>
+</Project>
