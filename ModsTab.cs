@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using BepInEx;
 using BepInEx.Logging;
 using HarmonyLib;
 using UnityEngine;
@@ -8,13 +9,17 @@ using Object = UnityEngine.Object;
 namespace SoDMods.ModSettings;
 
 /// <summary>
-/// Adds the "Mods" tab + page to every Settings window (UiOptions). The window is destroyed on close
-/// and re-created from its prefab on open, so the tab is built per window from UiOptions.Initialize.
+/// Adds to every Settings window (UiOptions):
+///   - a "Mods" tab whose page is a scrolling list of installed mods
+///   - a modal (a copy of the Hotkeys popup) listing one mod's settings, opened by clicking a mod
+/// The window is destroyed on close and re-created from its prefab on open, so everything is built
+/// per window from UiOptions.Initialize.
 /// </summary>
 internal static class ModsTab
 {
     private const string TabName = "TglTabMods";
     private const string PageName = "TabPageMods";
+    private const string ModalName = "PfUiModSettingsPopUp";
     internal static readonly ManualLogSource Log = BepInEx.Logging.Logger.CreateLogSource("ModSettings");
 
     /// <summary>(Re)installs patches and rebuilds the UI in any open Settings window. Safe to call repeatedly (hot reload).</summary>
@@ -29,15 +34,17 @@ internal static class ModsTab
             bool wasShowing = Teardown(ui);
             Build(ui);
             if (wasShowing)
-                Show(ui); // keep the page on screen across a hot reload
+                ShowPage(ui); // keep the page on screen across a hot reload
             windows++;
         }
 
         harmony.Patch(AccessTools.Method(typeof(UiOptions), "Initialize"), postfix: Hook(nameof(InitPostfix)));
         harmony.Patch(AccessTools.Method(typeof(UiOptions), nameof(UiOptions.OnClick)), postfix: Hook(nameof(OnClickPostfix)));
         harmony.Patch(AccessTools.Method(typeof(UiOptions), "ToggleSettingsTab"), postfix: Hook(nameof(TogglePostfix)));
+        harmony.Patch(AccessTools.Method(typeof(UiHotkeys), nameof(UiHotkeys.SetVisibility)), postfix: Hook(nameof(ModalVisibilityPostfix)));
         harmony.Patch(AccessTools.Method(typeof(KAUIMenu), nameof(KAUIMenu.OnClick), new[] { typeof(KAWidget) }),
                       postfix: new HarmonyMethod(typeof(Rows), nameof(Rows.OnMenuClickPostfix)));
+        harmony.Patch(AccessTools.Method(typeof(KAInput), nameof(KAInput.GetAxis), new[] { typeof(string) }), prefix: Hook(nameof(CameraZoomPrefix)));
         return $"Mod Settings installed (rebuilt in {windows} open Settings window(s))";
     }
 
@@ -49,7 +56,7 @@ internal static class ModsTab
     private static void OnClickPostfix(UiOptions __instance, KAWidget inWidget)
     {
         if (inWidget != null && inWidget.name == TabName)
-            Guard(() => Show(__instance));
+            Guard(() => ShowPage(__instance));
     }
 
     private static void TogglePostfix(UiOptions __instance)
@@ -58,6 +65,16 @@ internal static class ModsTab
         if (page != null)
             page.gameObject.SetActive(false);
     }
+
+    // Our modal reuses UiHotkeys (its close button calls SetVisibility(false)). KAUI visibility doesn't
+    // reach our list (a separate KAUI), so deactivate the whole modal when it's hidden.
+    private static void ModalVisibilityPostfix(UiHotkeys __instance, bool inVisible)
+    {
+        if (__instance.name == ModalName && !inVisible)
+            __instance.gameObject.SetActive(false);
+    }
+
+    // ------------------------------------------------------------------ building
 
     private static void Build(UiOptions ui)
     {
@@ -76,25 +93,34 @@ internal static class ModsTab
         foreach (KAToggleButton t in tabs.GetComponentsInChildren<KAToggleButton>(true))
             Traverse.Create(t).Field("mToggleButtons").SetValue(null);
 
-        // Page: an emptied copy of the Gameplay page's scrolling menu, one column of 600 px cells.
+        // Page: the list of mods, in the same spot and size as the Gameplay page's menu.
         Transform gameplay = center.Find("TabPageGameplay");
         var page = new GameObject(PageName) { layer = gameplay.gameObject.layer };
         page.transform.SetParent(center, false);
         page.SetActive(false);
-        GameObject menuRoot = Object.Instantiate(gameplay.Find("UiSettingMenu").gameObject, page.transform);
-        menuRoot.name = "UiModsMenu";
-        menuRoot.GetComponentInChildren<UiSettingsMenu>(true)._SettingOptions = new UiSettingsMenu.SettingOption[0];
-        KAUIMenuGrid grid = menuRoot.GetComponentInChildren<KAUIMenuGrid>(true);
-        // The clone hasn't started, so it has no registered items; remove the copied buttons directly.
-        foreach (Transform c in grid.transform.Cast<Transform>().ToList())
-            Object.Destroy(c.gameObject);
-        grid.maxPerLine = 1;
-        grid.cellWidth = 600;
-        Vector3 gp = grid.transform.localPosition;
-        grid.transform.localPosition = new Vector3(0, gp.y, gp.z);
+        Lists.Create(center, page.transform, "UiModsMenu", gameplay.Find("UiSettingMenu").localPosition, new Vector2(600, 434), 51);
+
+        BuildModal(ui, center);
     }
 
-    private static void Show(UiOptions ui)
+    /// <summary>A copy of the Hotkeys popup with the keyboard picture removed and a scrolling list instead.</summary>
+    private static void BuildModal(UiOptions ui, Transform center)
+    {
+        Transform hotkeys = ui.transform.Find("PfUiHotKeysPopUp");
+        GameObject modal = Lists.InstantiateInactive(hotkeys.gameObject, ui.transform);
+        modal.name = ModalName;
+        Transform content = modal.transform.Find("Anchor-Center");
+        foreach (Transform child in content.Cast<Transform>().Where(c => c.name.StartsWith("Grp")).ToArray())
+            Object.DestroyImmediate(child.gameObject); // keyboard rows, numpad, arrows, legend
+
+        int depth = modal.GetComponent<UIPanel>().depth + 1;
+        Lists.Create(center, content, "UiModSettingsMenu", new Vector3(0, -22, 0), new Vector2(820, 430), depth);
+        // the modal stays inactive until a mod is clicked
+    }
+
+    // ------------------------------------------------------------------ showing
+
+    private static void ShowPage(UiOptions ui)
     {
         Transform center = ui.transform.Find("Anchor-Center");
         Transform page = center.Find(PageName);
@@ -105,16 +131,38 @@ internal static class ModsTab
         ui.TabPageAccount.SetActive(false);
         page.gameObject.SetActive(true);
         center.Find("Tabs/" + TabName)?.GetComponent<KAToggleButton>()?.SetChecked(true);
-        Rows.Populate(page.GetComponentInChildren<UiSettingsMenu>(true), center.Find("TabPageGameplay"));
+        Rows.PopulateMods(page.GetComponentInChildren<UiSettingsMenu>(true), center.Find("TabPageGameplay"));
     }
 
-    /// <summary>Removes a previous version's tab/page; returns whether the page was on screen.</summary>
+    internal static void OpenModal(UiOptions ui, PluginInfo plugin)
+    {
+        Transform modal = ui.transform.Find(ModalName);
+        if (modal == null)
+            return;
+        modal.gameObject.SetActive(true);
+        var popup = modal.GetComponent<UiHotkeys>();
+        popup.SetVisibility(true);
+        KAUI.SetExclusive(popup);
+        modal.Find("Anchor-Center/TxtHeading")?.GetComponent<KAWidget>()?.SetText(plugin.Metadata.Name);
+        Rows.PopulateSettings(modal.GetComponentInChildren<UiSettingsMenu>(true), ui.transform.Find("Anchor-Center/TabPageGameplay"), plugin);
+    }
+
+    // While our page or modal is up, the mouse wheel scrolls the list instead of zooming the camera.
+    private static bool CameraZoomPrefix(string inAxisName, ref float __result)
+    {
+        if (inAxisName != "CameraZoom" || !Rows.AnyListVisible())
+            return true;
+        __result = 0f;
+        return false;
+    }
+
+    /// <summary>Removes a previous version's UI; returns whether the Mods page was on screen.</summary>
     private static bool Teardown(UiOptions ui)
     {
         Transform center = ui.transform.Find("Anchor-Center");
         Transform page = center.Find(PageName);
         bool showing = page != null && page.gameObject.activeSelf;
-        foreach (Transform t in new[] { center.Find("Tabs/" + TabName), page })
+        foreach (Transform t in new[] { center.Find("Tabs/" + TabName), page, ui.transform.Find(ModalName) })
         {
             if (t == null)
                 continue;

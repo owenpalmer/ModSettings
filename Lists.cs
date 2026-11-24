@@ -1,0 +1,116 @@
+using System.Linq;
+using HarmonyLib;
+using UnityEngine;
+using Object = UnityEngine.Object;
+
+namespace SoDMods.ModSettings;
+
+/// <summary>
+/// Builds scrolling lists out of the game's own pieces: a copy of the Gameplay page's settings menu
+/// (UiSettingsMenu : KAUIMenu, a clipped KAUIDraggablePanel with a KAUIMenuGrid) plus a copy of the
+/// Graphics settings' KAScrollBar.
+/// </summary>
+internal static class Lists
+{
+    internal const int RowGap = 24;          // grid cell height (90) minus row height (66)
+    private const float ScrollBarRoom = 28;  // rows sit left of centre by half of this
+    private const float ScrollBarInset = 26; // track inset from the list's top/bottom (arrows go there)
+
+    /// <summary>Creates an empty one-column scrolling list under <paramref name="parent"/>.</summary>
+    /// <param name="center">The Settings window's Anchor-Center (templates live under it).</param>
+    /// <param name="size">Visible list area (clip region) in UI units.</param>
+    /// <param name="panelDepth">Must sort above whatever window the list sits in.</param>
+    public static UiSettingsMenu Create(Transform center, Transform parent, string name, Vector3 localPosition, Vector2 size, int panelDepth)
+    {
+        Transform template = center.Find("TabPageGameplay/UiSettingMenu");
+        GameObject root = InstantiateInactive(template.gameObject, parent);
+        root.name = name;
+        root.transform.localPosition = localPosition;
+
+        Transform list = root.transform.Find("KAUIMenu");
+        list.localPosition = Vector3.zero;
+        var menu = list.GetComponent<UiSettingsMenu>();
+        menu._SettingOptions = new UiSettingsMenu.SettingOption[0];
+        menu._AllowDrag = false; // UIDragScrollView forwards drags instead (no double-drag)
+        var panel = list.GetComponent<UIPanel>();
+        panel.depth = panelDepth;
+        panel.baseClipRegion = new Vector4(0, 0, size.x, size.y);
+        panel.clipOffset = Vector2.zero;
+
+        KAUIMenuGrid grid = list.GetComponentInChildren<KAUIMenuGrid>(true);
+        foreach (Transform c in grid.transform.Cast<Transform>().ToList())
+            Object.DestroyImmediate(c.gameObject); // copied buttons; nothing has started yet
+        grid.maxPerLine = 1;
+        grid.cellWidth = size.x;
+        grid.transform.localPosition = new Vector3(-ScrollBarRoom / 2, size.y / 2 - (grid.cellHeight - RowGap) / 2 - 10, 0);
+
+        var scroll = list.GetComponent<KAUIDraggablePanel>();
+        scroll.scrollWheelFactor = 800f; // this NGUI scales wheel input by the UI root's tiny world scale; 800 ~ one row per notch
+        AddDragArea(root.transform, list, scroll, size);
+        AddScrollBar(center, root.transform, list, scroll, size, panelDepth + 1);
+        root.SetActive(true);
+        return menu;
+    }
+
+    /// <summary>Width rows should be so they fit beside the scrollbar.</summary>
+    public static int RowWidth(UiSettingsMenu menu) => (int)(menu.GetComponent<UIPanel>().baseClipRegion.z - ScrollBarRoom - 20);
+
+    /// <summary>Instantiates under an inactive holder so none of the copy's scripts Awake/Start until we're done editing it.</summary>
+    public static GameObject InstantiateInactive(GameObject template, Transform parent)
+    {
+        var holder = new GameObject("_building");
+        holder.SetActive(false);
+        holder.transform.SetParent(parent, false);
+        GameObject copy = Object.Instantiate(template, holder.transform);
+        copy.SetActive(false);
+        copy.transform.SetParent(parent, false);
+        Object.DestroyImmediate(holder);
+        return copy;
+    }
+
+    /// <summary>Invisible drag/wheel catcher behind the rows. It stays outside the moving list, and its
+    /// panel (the parent window's) sorts below the list's panel, so rows still win clicks.</summary>
+    private static void AddDragArea(Transform root, Transform list, UIScrollView scroll, Vector2 size)
+    {
+        var area = new GameObject("DragArea") { layer = list.gameObject.layer };
+        area.transform.SetParent(root, false);
+        var widget = area.AddComponent<UIWidget>();
+        widget.width = (int)size.x;
+        widget.height = (int)size.y;
+        widget.depth = -10;
+        area.AddComponent<BoxCollider>().size = new Vector3(size.x, size.y, 1);
+        area.AddComponent<UIDragScrollView>().scrollView = scroll;
+    }
+
+    private static void AddScrollBar(Transform center, Transform root, Transform list, KAUIDraggablePanel scroll, Vector2 size, int depth)
+    {
+        Transform template = center.Find("TabPageAudioVisual/PfUiGraphicSettings/GraphicsGroupTemplate/Options/Panel/VScrollBar");
+        if (template == null)
+        {
+            ModsTab.Log.LogWarning("Scrollbar template not found; lists will scroll without a scrollbar.");
+            return;
+        }
+        var holder = new GameObject("ScrollBarPanel") { layer = list.gameObject.layer };
+        holder.transform.SetParent(root, false);
+        holder.AddComponent<UIPanel>().depth = depth; // non-clipped, above the list
+        Transform bar = Object.Instantiate(template.gameObject, holder.transform).transform;
+        bar.name = "VScrollBar";
+        bar.gameObject.SetActive(true);
+
+        float height = size.y - 2 * ScrollBarInset;
+        bar.localPosition = new Vector3(size.x / 2 - 16, size.y / 2 - ScrollBarInset, 0);
+        foreach (string part in new[] { "Background", "Foreground" })
+        {
+            UIWidget w = bar.Find(part).GetComponent<UIWidget>();
+            w.height = (int)height;
+            BoxCollider c = w.GetComponent<BoxCollider>();
+            if (c != null)
+                c.size = new Vector3(c.size.x, height, c.size.z);
+        }
+        bar.Find("ArrowDown").localPosition = new Vector3(0, -height - 14, 0);
+        scroll.verticalScrollBar = bar.GetComponent<UIScrollBar>();
+        scroll.showScrollBars = UIScrollView.ShowCondition.Always;
+        // KAUIMenu caches its KAScrollBar from verticalScrollBar on Start (may already have run).
+        Traverse.Create(list.GetComponent<KAUIMenu>()).Field("mVerticalScrollbar").SetValue(bar.GetComponent<KAScrollBar>());
+    }
+}

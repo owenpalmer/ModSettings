@@ -63,3 +63,25 @@ The Settings window is destroyed on close and re-instantiated from the prefab on
 be rebuilt per window: `UiOptions.Initialize` (private) postfix -> `ModsUi.Build(ui)`. All lookups are
 per-window (`__instance.transform.Find(...)`), nothing static. See `prototype/ModsUi.cs`.
 Inside REPL class definitions use `UnityEngine.Object` and `Dev.Set` (helpers are implicit only at top level).
+
+## Step 5 — scrolling (works)
+The cloned Gameplay menu never needed to scroll, so: no scrollbar, `scrollWheelFactor = 0`, and drags only
+register on rows. Fixes (now in `Lists.cs`):
+- NGUI `UIDragScrollView` on every row + an invisible `DragArea` widget/collider behind the rows (outside the
+  moving list, in the parent panel so rows still win clicks); `KAUIMenu._AllowDrag = false` to avoid double drag.
+- Wheel: this NGUI scales wheel deltas by the UI root's tiny world scale. Measured: factor 100 ~ 10 px/notch,
+  400 ~ 33 px, 1200 ~ 127 px. `scrollWheelFactor = 800` ~ one 90 px row per notch.
+- `KAInput.GetAxis("CameraZoom")` prefix returns 0 while our lists are visible (else the wheel also zooms the camera).
+- Scrollbar: copy of `TabPageAudioVisual/PfUiGraphicSettings/GraphicsGroupTemplate/Options/Panel/VScrollBar`
+  (KAScrollBar) in a non-clipped panel above the list; set `scroll.verticalScrollBar` and KAUIMenu's cached
+  `mVerticalScrollbar`. Track/thumb heights + ArrowDown position resized to the list.
+
+## Step 6 — mod list + settings modal (works)
+- Mods page = one row per mod ("Name  vX  (N settings)"); mods with nothing editable are greyed/unclickable.
+- Click -> modal: copy of `PfUiHotKeysPopUp` (UiHotkeys) with the `Grp*` keyboard groups destroyed; title via
+  `Anchor-Center/TxtHeading`; its own 820x430 scrolling list (panel depth above the popup's d58). Opened like the
+  game opens Hotkeys: `SetVisibility(true)` + `KAUI.SetExclusive(popup)`. Its BtnClose already works (UiHotkeys);
+  a `UiHotkeys.SetVisibility` postfix deactivates our modal on hide, because KAUI visibility doesn't reach our
+  list (separate KAUI).
+- Clones are made under an inactive holder (`Lists.InstantiateInactive`) so no script Awakes/Starts before we
+  strip parts. Template rows' tooltips ("Turn On") are cleared.
