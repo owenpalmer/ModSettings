@@ -104,3 +104,28 @@ register on rows. Fixes (now in `Lists.cs`):
   `UnityEngine.Input` key/button reads return false (our own reads bypass; typing keeps editing/modifier keys).
   Capture holds the guard until the captured key is released.
 - Slider/dropdown rows drop the button background (like the Audio/Visual page); toggles and key rows keep it.
+
+## Step 8 — plugin on/off switches (works)
+- **Checkbox**: copy of `TabPageGameplay/PfUINamesVisibilitySettings/BtnYourName/IcoCheckmark` (UISprite 32x32,
+  `AniDWDragonsBaseTeammateSelectedSelected` = ticked, `...SelectedIdle` = empty circle). GOTCHA: widgets inside a
+  closed popup come with `UISprite.enabled = false`; re-enable the copy or it never draws. It's a child of the row
+  with its own BoxCollider + `UIEventListener.onClick` (NGUI only notifies the hit object, so the row's own click
+  doesn't fire) + `UIDragScrollView`.
+- **One font size for all rows**: labels use `Overflow.ShrinkContent` + `maxLineCount = 1`; read each label's
+  `finalFontSize` (touch `printedSize` first to force processing) and set every row's `fontSize` to the minimum,
+  floored at 20 so one long row doesn't shrink the rest.
+- **Yes/No dialog**: `GameUtilities.DisplayGenericDB("PfKAUIGenericDB", text, title, receiverGO, "OnYes", "OnNo",
+  null, null, inDestroyOnClick: true)`, as UiOptions does for the MMO toggle. Answers arrive by `SendMessage` to
+  the receiver GameObject, so `Dialog.cs` adds a tiny MonoBehaviour per question. It stacks fine over the Settings
+  window and our modal. Press its buttons from the shell: `db.OnClick(<child KAWidget "YesBtn"/"NoBtn">)`.
+- **Status row** at the top keeps the row count fixed, so rows don't jump when the first change becomes pending.
+- **Preloader side** (ModSwitch): a patcher must not load `UnityEngine.CoreModule` (BepInEx patches it later), so
+  no `Chainloader.ToPluginInfo` there (Chainloader's types reference UnityEngine); read `[BepInPlugin]` with Cecil.
+  GOTCHA: decoding `[BepInDependency(guid, DependencyFlags)]` needs the enum's definition, so give Cecil a resolver
+  with `Paths.BepInExAssemblyDirectory`. Read DLLs from a `MemoryStream` copy so no handle blocks the rename.
+- **Testing without the game**: a net472 console harness run under the prefix's wine-mono can call
+  `Paths.SetExecutablePath` (internal; via reflection) on a scratch copy of `BepInEx/` and then `Patcher.Initialize()`.
+- **Previewing "Restart now" live**: `Assembly.Load(bytes of ModSwitch.dll)` makes it count as installed and
+  `Environment.SetEnvironmentVariable("SOD_RELAUNCH_CODE", "42")` enables the button; undo both afterwards.
+- `play.sh` edits are safe while it runs (the editor replaces the file; bash keeps reading the old, deleted one),
+  but they only apply from the next launch.

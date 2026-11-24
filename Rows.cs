@@ -23,10 +23,19 @@ internal static class Rows
 {
     private static readonly Color HeaderColor = new(0.839f, 0.616f, 0.267f); // the selected tab's gold
     private static readonly Color DisabledColor = new(0.6f, 0.6f, 0.6f);
+    private static readonly Color WarningColor = new(1f, 0.55f, 0.2f);
+    private const string CheckOn = "AniDWDragonsBaseTeammateSelectedSelected", CheckOff = "AniDWDragonsBaseTeammateSelectedIdle";
 
     private static KAUIMenu modsMenu, settingsMenu;
     private static readonly Dictionary<KAWidget, PluginInfo> modRows = new();
     private static readonly Dictionary<KAWidget, ConfigEntryBase> settingRows = new();
+    private static List<Switches.Mod> mods = new();
+    private static readonly Dictionary<Switches.Mod, KAWidget> modWidgets = new();
+    private static KAWidget statusRow;
+    private static bool statusClickable;
+    private static Color normalColor = Color.white;
+    private static int baseFontSize = 26;
+    private const int MinRowFontSize = 20;
     private static KAWidget capturing;
 
     // Every key except "None" and mouse buttons (the click that starts capturing is a mouse button).
@@ -50,26 +59,160 @@ internal static class Rows
 
     // ------------------------------------------------------------------ the Mods page
 
+    /// <summary>One row per plugin (loaded, switched off, or not loaded), each with an on/off checkbox, under a
+    /// status row that says when a restart is needed (and offers one when play.sh can relaunch the game).</summary>
     public static void PopulateMods(UiSettingsMenu m, Transform templates)
     {
         m.ClearItems();
         modRows.Clear();
+        modWidgets.Clear();
         modsMenu = m;
         KAWidget template = templates.Find("BtnSettingsTemplate").GetComponent<KAWidget>();
-        foreach (PluginInfo info in Chainloader.PluginInfos.Values.OrderBy(p => p.Metadata.Name))
+        UILabel templateLabel = template.transform.Find("Label").GetComponent<UILabel>();
+        normalColor = templateLabel.color;
+        baseFontSize = templateLabel.fontSize;
+        // The name-visibility popup's checkbox (Selected = ticked, Idle = empty).
+        Transform check = templates.Find("PfUINamesVisibilitySettings/BtnYourName/IcoCheckmark");
+
+        mods = Switches.Scan();
+        statusRow = AddButton(m, template, "ModsStatus", "");
+        foreach (Switches.Mod mod in mods.Where(x => x.Guid != Plugin.Guid).OrderBy(x => x.Name))
         {
-            if (info.Instance == null || info.Metadata.GUID == Plugin.Guid)
-                continue;
-            int count = EditableEntries(info).Count();
-            string detail = count == 0 ? "no in-game settings" : count == 1 ? "1 setting" : $"{count} settings";
-            KAWidget w = AddButton(m, template, $"ModRow_{info.Metadata.GUID}", $"{info.Metadata.Name}   v{info.Metadata.Version}   ({detail})");
-            if (count > 0)
-                modRows[w] = info;
+            KAWidget w = AddButton(m, template, $"ModRow_{mod.Guid}", mod.Name);
+            modWidgets[mod] = w;
+            if (mod.Loaded && EditableEntries(mod.Info).Any())
+                modRows[w] = mod.Info;
             else
                 Disable(w);
+            if (check != null)
+                AddSwitch(m, w, check, mod);
         }
+        RefreshMods();
         SetArrowStep(m);
     }
+
+    private static void AddSwitch(UiSettingsMenu m, KAWidget row, Transform template, Switches.Mod mod)
+    {
+        float half = Lists.RowWidth(m) / 2f;
+        // Make room on the right for the checkbox.
+        UILabel label = row.transform.Find("Label").GetComponent<UILabel>();
+        label.width = (int)(half * 2 - 110);
+        label.transform.localPosition = new Vector3(-25, label.transform.localPosition.y, 0);
+        label.overflowMethod = UILabel.Overflow.ShrinkContent; // one line, smaller font when long
+        label.maxLineCount = 1;
+
+        GameObject box = Object.Instantiate(template.gameObject, row.transform);
+        box.name = "Switch";
+        box.SetActive(true);
+        box.transform.localPosition = new Vector3(half - 40, 0, 0);
+        box.transform.localScale = Vector3.one;
+        UISprite sprite = box.GetComponent<UISprite>();
+        sprite.enabled = true; // hidden in the template's closed popup
+        UISprite bg = row.transform.Find("Background")?.GetComponent<UISprite>();
+        sprite.depth = (bg != null ? bg.depth : 0) + 2;
+        box.AddComponent<BoxCollider>().size = new Vector3(70, 60, 1);
+        box.AddComponent<UIDragScrollView>().scrollView = m.GetComponent<KAUIDraggablePanel>();
+        UIEventListener.Get(box).onClick += _ => ModsTab.Guard(() => OnSwitchClicked(mod));
+    }
+
+    /// <summary>Updates the status row and every mod row's text, colour and checkbox from <see cref="mods"/>.</summary>
+    private static void RefreshMods()
+    {
+        foreach (var pair in modWidgets)
+        {
+            Switches.Mod mod = pair.Key;
+            KAWidget w = pair.Value;
+            if (w == null)
+                continue;
+            int count = mod.Loaded ? EditableEntries(mod.Info).Count() : 0;
+            List<Switches.Mod> offDeps = mod.WantOff ? new List<Switches.Mod>() : Switches.OffDependencies(mods, mod);
+            string detail = offDeps.Count > 0 ? "needs " + Names(offDeps)
+                : mod.Pending ? (mod.WantOff ? "off after restart" : "on after restart")
+                : mod.IsOff ? "off"
+                : !mod.Loaded ? Switches.NotLoadedReason(mods, mod)
+                : count == 0 ? "no settings" : count == 1 ? "1 setting" : $"{count} settings";
+            w.SetText($"{mod.Name}   v{mod.Version}   ({detail})");
+            SetLabelColor(w, offDeps.Count > 0 ? WarningColor : mod.Pending ? HeaderColor : count > 0 ? normalColor : DisabledColor);
+            UISprite box = w.transform.Find("Switch")?.GetComponent<UISprite>();
+            if (box != null)
+                box.spriteName = mod.WantOff ? CheckOff : CheckOn;
+        }
+        // Labels shrink to fit one line; give every row the size the longest one needed, down to MinRowFontSize
+        // (a longer label keeps shrinking on its own).
+        List<UILabel> labels = modWidgets.Values.Where(w => w != null).Select(w => w.transform.Find("Label").GetComponent<UILabel>()).ToList();
+        foreach (UILabel l in labels)
+            l.fontSize = baseFontSize;
+        int size = Math.Max(MinRowFontSize, labels.Select(l => { _ = l.printedSize; return l.finalFontSize; }).DefaultIfEmpty(baseFontSize).Min());
+        foreach (UILabel l in labels)
+            l.fontSize = size;
+
+        int pending = modWidgets.Keys.Count(m => m.Pending);
+        string s = pending == 1 ? "" : "s";
+        statusClickable = false;
+        if (!Switches.PatcherInstalled)
+            SetStatus("Switches apply only with ModSwitch in BepInEx/patchers", WarningColor);
+        else if (pending == 0)
+            SetStatus("Tick a mod to turn it on or off (applies after a restart)", DisabledColor);
+        else if (Switches.RelaunchCode != null)
+        {
+            statusClickable = true;
+            SetStatus($"Restart now to apply ({pending} change{s})", normalColor);
+        }
+        else
+            SetStatus($"Restart the game to apply ({pending} change{s})", HeaderColor);
+    }
+
+    /// <summary>The status row is plain text, or a button when it offers a restart.</summary>
+    private static void SetStatus(string text, Color color)
+    {
+        statusRow.SetText(text);
+        SetLabelColor(statusRow, color);
+        statusRow.transform.Find("Background")?.gameObject.SetActive(statusClickable);
+        BoxCollider col = statusRow.GetComponent<BoxCollider>();
+        if (col != null)
+            col.enabled = statusClickable;
+    }
+
+    private static void OnSwitchClicked(Switches.Mod mod)
+    {
+        if (mod.WantOff)
+        {
+            List<Switches.Mod> deps = Switches.OffDependencies(mods, mod);
+            if (deps.Count > 0)
+            {
+                Dialog.Ask($"{mod.Name} needs {Names(deps)}, which {(deps.Count == 1 ? "is" : "are")} off.\nTurn {(deps.Count == 1 ? "it" : "them")} on too?",
+                           yes: () => Switch(deps.Concat(new[] { mod }), true), no: () => Switch(new[] { mod }, true));
+                return;
+            }
+        }
+        else
+        {
+            List<Switches.Mod> dependents = Switches.Dependents(mods, mod);
+            if (dependents.Count > 0)
+            {
+                Dialog.Ask($"{Names(dependents)} need{(dependents.Count == 1 ? "s" : "")} {mod.Name} and won't load without it.\nTurn {mod.Name} off anyway?",
+                           yes: () => Switch(new[] { mod }, false));
+                return;
+            }
+        }
+        Switch(new[] { mod }, mod.WantOff);
+    }
+
+    private static void Switch(IEnumerable<Switches.Mod> list, bool on)
+    {
+        try
+        {
+            foreach (Switches.Mod m in list)
+                Switches.Set(mods, m, on);
+        }
+        finally
+        {
+            if (modsMenu != null && modsMenu.gameObject.activeInHierarchy)
+                RefreshMods();
+        }
+    }
+
+    private static string Names(IEnumerable<Switches.Mod> list) => string.Join(", ", list.Select(m => m.Name).ToArray());
 
     // ------------------------------------------------------------------ the settings modal
 
@@ -485,7 +628,9 @@ internal static class Rows
     {
         if (inWidget == null)
             return;
-        if (__instance == modsMenu && modRows.TryGetValue(inWidget, out PluginInfo plugin))
+        if (__instance == modsMenu && inWidget == statusRow && statusClickable)
+            ModsTab.Guard(() => Dialog.Ask("Restart the game now to apply your mod changes?", Switches.Restart));
+        else if (__instance == modsMenu && modRows.TryGetValue(inWidget, out PluginInfo plugin))
             ModsTab.Guard(() => ModsTab.OpenModal(inWidget.GetComponentInParent<UiOptions>(), plugin));
         else if (__instance == settingsMenu && settingRows.TryGetValue(inWidget, out ConfigEntryBase entry))
             ModsTab.Guard(() => OnSettingClicked(inWidget, entry));

@@ -6,6 +6,8 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Remove="prototype/**" />
+    <!-- The switch file format and plugin metadata reader, shared with the ModSwitch patcher -->
+    <Compile Include="../ModSwitch/SwitchState.cs" Link="SwitchState.cs" />
     <Reference Include="UnityEngine.PhysicsModule" HintPath="$(GameManaged)/UnityEngine.PhysicsModule.dll" Private="false" />
   </ItemGroup>
 </Project>
