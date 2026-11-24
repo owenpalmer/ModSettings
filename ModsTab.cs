@@ -45,6 +45,7 @@ internal static class ModsTab
         harmony.Patch(AccessTools.Method(typeof(KAUIMenu), nameof(KAUIMenu.OnClick), new[] { typeof(KAWidget) }),
                       postfix: new HarmonyMethod(typeof(Rows), nameof(Rows.OnMenuClickPostfix)));
         harmony.Patch(AccessTools.Method(typeof(KAInput), nameof(KAInput.GetAxis), new[] { typeof(string) }), prefix: Hook(nameof(CameraZoomPrefix)));
+        InputGuard.Install(harmony);
         return $"Mod Settings installed (rebuilt in {windows} open Settings window(s))";
     }
 
@@ -144,7 +145,7 @@ internal static class ModsTab
         popup.SetVisibility(true);
         KAUI.SetExclusive(popup);
         modal.Find("Anchor-Center/TxtHeading")?.GetComponent<KAWidget>()?.SetText(plugin.Metadata.Name);
-        Rows.PopulateSettings(modal.GetComponentInChildren<UiSettingsMenu>(true), ui.transform.Find("Anchor-Center/TabPageGameplay"), plugin);
+        Rows.PopulateSettings(modal.GetComponentInChildren<UiSettingsMenu>(true), ui.transform.Find("Anchor-Center"), plugin);
     }
 
     // While our page or modal is up, the mouse wheel scrolls the list instead of zooming the camera.

@@ -6,6 +6,7 @@ using BepInEx;
 using BepInEx.Bootstrap;
 using BepInEx.Configuration;
 using UnityEngine;
+using Object = UnityEngine.Object;
 
 namespace SoDMods.ModSettings;
 
@@ -34,6 +35,15 @@ internal static class Rows
     private static readonly KeyCode[] Modifiers =
         { KeyCode.LeftControl, KeyCode.RightControl, KeyCode.LeftShift, KeyCode.RightShift, KeyCode.LeftAlt, KeyCode.RightAlt };
 
+    public static bool IsCapturing => capturing != null;
+
+    /// <summary>True while one of our value boxes has keyboard focus.</summary>
+    public static bool IsTyping()
+    {
+        GameObject selected = UICamera.selectedObject;
+        return UICamera.inputHasFocus && selected != null && settingsMenu != null && selected.transform.IsChildOf(settingsMenu.transform);
+    }
+
     public static bool AnyListVisible() =>
         (modsMenu != null && modsMenu.gameObject.activeInHierarchy) ||
         (settingsMenu != null && settingsMenu.gameObject.activeInHierarchy);
@@ -58,12 +68,17 @@ internal static class Rows
             else
                 Disable(w);
         }
+        SetArrowStep(m);
     }
 
     // ------------------------------------------------------------------ the settings modal
 
-    public static void PopulateSettings(UiSettingsMenu m, Transform templates, PluginInfo plugin)
+    public static void PopulateSettings(UiSettingsMenu m, Transform center, PluginInfo plugin)
     {
+        Transform templates = center.Find("TabPageGameplay");
+        Transform sliderTemplate = center.Find("TabPageAudioVisual/PfUiAudioSettings/MusicGroup/Slider");
+        // The Graphics dropdowns' value field: an inset box we reuse for typed values.
+        UISprite fieldStyle = center.Find("TabPageAudioVisual/PfUiGraphicSettings/GraphicsGroupTemplate/TxtSetting/Background")?.GetComponent<UISprite>();
         m.ClearItems();
         settingRows.Clear();
         settingsMenu = m;
@@ -71,21 +86,42 @@ internal static class Rows
         KAWidget button = templates.Find("BtnSettingsTemplate").GetComponent<KAWidget>();
         KAWidget toggle = templates.Find("BtnMMO").GetComponent<KAWidget>();
 
-        var bySection = EditableEntries(plugin).GroupBy(e => e.Definition.Section).ToList();
-        foreach (var section in bySection)
+        // Headers per config section; a mod with a single section (e.g. UnityExplorer) is split into
+        // Settings and Keybinds instead.
+        List<ConfigEntryBase> entries = EditableEntries(plugin).ToList();
+        var groups = entries.Select(e => e.Definition.Section).Distinct().Count() > 1
+            ? entries.GroupBy(e => e.Definition.Section).ToList()
+            : entries.GroupBy(e => IsKey(e.SettingType) ? "Keybinds" : "Settings").OrderBy(g => g.Key == "Keybinds").ToList();
+        foreach (var group in groups)
         {
-            if (bySection.Count > 1)
-                AddHeader(m, button, section.Key);
-            foreach (ConfigEntryBase entry in section)
+            if (groups.Count > 1)
+                AddHeader(m, button, group.Key);
+            foreach (ConfigEntryBase entry in group)
             {
-                KAWidget w = AddButton(m, entry.SettingType == typeof(bool) ? toggle : button,
-                                       $"Setting_{entry.Definition.Section}_{entry.Definition.Key}", Label(entry));
+                string name = $"Setting_{entry.Definition.Section}_{entry.Definition.Key}";
+                if (sliderTemplate != null && SliderRange(entry) is { } range)
+                {
+                    AddSliderRow(m, button, sliderTemplate, fieldStyle, name, entry, range);
+                    continue;
+                }
+                KAWidget w = AddButton(m, entry.SettingType == typeof(bool) ? toggle : button, name, Label(entry));
                 settingRows[w] = entry;
                 if (w is KAToggleButton t)
                     t.SetChecked((bool)entry.BoxedValue);
             }
         }
+        SetArrowStep(m);
         m.GetComponent<UIScrollView>().ResetPosition();
+    }
+
+    /// <summary>The scrollbar arrows move the bar by a fixed fraction (_ScrollDelta, 10% by default);
+    /// make one click scroll exactly one row.</summary>
+    private static void SetArrowStep(KAUIMenu m)
+    {
+        float view = m.GetComponent<UIPanel>().baseClipRegion.w;
+        float cell = m.GetComponentInChildren<KAUIMenuGrid>(true).cellHeight;
+        float content = m.GetNumItems() * cell + 20;
+        m._ScrollDelta = content > view ? Mathf.Clamp01(cell / (content - view)) : 1f;
     }
 
     private static IEnumerable<ConfigEntryBase> EditableEntries(PluginInfo info)
@@ -103,6 +139,8 @@ internal static class Rows
         bool hidden = e.Description.Tags.Any(tag => tag != null && Equals(Member(tag, "Browsable"), false));
         return supported && !hidden;
     }
+
+    private static bool IsKey(Type t) => t == typeof(KeyCode) || t == typeof(KeyboardShortcut);
 
     private static object Member(object o, string name)
     {
@@ -126,6 +164,154 @@ internal static class Rows
         w.SetVisibility(true);
         w.SetText(text);
         return w;
+    }
+
+    /// <summary>Range a number setting's slider covers: its AcceptableValueRange, or for unbounded floats
+    /// 0..~4x the default (rounded up to a nice number). Based on the default, not the current value, so the
+    /// range is stable between visits; the value box takes anything beyond. Unbounded ints get no slider.</summary>
+    private static (double min, double max, bool whole)? SliderRange(ConfigEntryBase e)
+    {
+        Type t = e.SettingType;
+        if (t != typeof(float) && t != typeof(double) && t != typeof(int))
+            return null;
+        bool whole = t == typeof(int);
+        AcceptableValueBase range = e.Description.AcceptableValues;
+        object min = range != null ? Member(range, "MinValue") : null, max = range != null ? Member(range, "MaxValue") : null;
+        if (min != null && max != null)
+            return (Convert.ToDouble(min), Convert.ToDouble(max), whole);
+        if (whole)
+            return null;
+        double top = NiceCeiling(Math.Max(1, Math.Abs(Convert.ToDouble(e.DefaultValue)) * 4));
+        return (Convert.ToDouble(e.DefaultValue) < 0 ? -top : 0, top, false);
+    }
+
+    private static double NiceCeiling(double x)
+    {
+        double p = Math.Pow(10, Math.Floor(Math.Log10(x)));
+        foreach (double m in new[] { 1, 2, 2.5, 5, 10 })
+            if (m * p >= x)
+                return m * p;
+        return 10 * p;
+    }
+
+    /// <summary>[name][the game's Music slider][value box]. The box is a manual override: typed values only
+    /// have to satisfy the setting's own AcceptableValueRange, so unbounded floats can go past the slider's end.</summary>
+    private static void AddSliderRow(UiSettingsMenu m, KAWidget template, Transform sliderTemplate, UISprite fieldStyle, string name,
+                                     ConfigEntryBase entry, (double min, double max, bool whole) range)
+    {
+        KAWidget row = AddButton(m, template, name, entry.Definition.Key);
+        float half = Lists.RowWidth(m) / 2f;
+        const float nameWidth = 230, gap = 16, boxWidth = 110;
+        UILabel label = row.transform.Find("Label").GetComponent<UILabel>();
+        label.alignment = NGUIText.Alignment.Left;
+        label.width = (int)nameWidth;
+        label.transform.localPosition = new Vector3(-half + 24 + nameWidth / 2, label.transform.localPosition.y, 0);
+
+        // Children of the row widget, so they register with the row rather than as list items.
+        Transform s = Object.Instantiate(sliderTemplate.gameObject, row.transform).transform;
+        s.name = "Slider";
+        s.localScale = new Vector3(0.8f, 0.8f, 1);
+        float sliderLeft = -half + 24 + nameWidth + gap; // the track's pivot is its left end
+        s.localPosition = new Vector3(sliderLeft, 0, 0);
+        float sliderRight = sliderLeft + 400 * s.localScale.x;
+        UISlider slider = s.GetComponent<UISlider>();
+        UIInput box = AddValueBox(row.transform, new Vector3(sliderRight + gap + boxWidth / 2, 0, 0), boxWidth, range.whole, fieldStyle);
+
+        double span = range.max - range.min;
+        // The Music slider template comes with a fixed step count; floats slide continuously (snapped to 1% below).
+        slider.numberOfSteps = range.whole && span <= 200 ? (int)span + 1 : 0;
+        bool syncing = false; // setting one control from the other must not write back
+        void Show()
+        {
+            syncing = true;
+            slider.value = Mathf.Clamp01((float)((Convert.ToDouble(entry.BoxedValue) - range.min) / span));
+            if (box != null)
+                box.value = Format(entry.BoxedValue);
+            syncing = false;
+        }
+        Show();
+
+        EventDelegate.Add(slider.onChange, () =>
+        {
+            // NGUI also fires onChange on the slider's first frame (after our guard is off). Only write when
+            // the slider has moved away from where the current value puts it; otherwise a typed value past
+            // the slider's end (thumb pinned at max) would be clamped back on every visit.
+            double current = Convert.ToDouble(entry.BoxedValue);
+            if (syncing || Mathf.Abs(slider.value - Mathf.Clamp01((float)((current - range.min) / span))) < 0.0005f)
+                return;
+            double v = range.min + slider.value * span;
+            v = range.whole ? Math.Round(v) : Math.Round(v / (span / 100)) * (span / 100); // 1% steps for floats
+            entry.BoxedValue = Convert.ChangeType(Math.Round(v, 4), entry.SettingType);
+            syncing = true;
+            if (box != null)
+                box.value = Format(entry.BoxedValue);
+            syncing = false;
+        });
+        if (box == null)
+            return;
+        void Commit()
+        {
+            if (double.TryParse(box.value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double typed))
+                entry.BoxedValue = Convert.ChangeType(range.whole ? Math.Round(typed) : typed, entry.SettingType); // BepInEx clamps to AcceptableValues
+            Show();
+        }
+        EventDelegate.Add(box.onSubmit, Commit);
+        UIEventListener.Get(box.gameObject).onSelect += (_, selected) => { if (!selected) Commit(); };
+    }
+
+    private static char ValidateInteger(string text, int index, char ch) =>
+        char.IsDigit(ch) || (ch == '-' && index == 0 && !text.Contains("-")) ? ch : (char)0;
+
+    private static char ValidateFloat(string text, int index, char ch) =>
+        ch == '.' && !text.Contains(".") ? ch : ValidateInteger(text, index, ch);
+
+    /// <summary>A small number box made from the game's mobile chat KAEditBox (the one without chat handlers).</summary>
+    private static UIInput AddValueBox(Transform row, Vector3 position, float width, bool whole, UISprite fieldStyle)
+    {
+        KAEditBox template = Resources.FindObjectsOfTypeAll<KAEditBox>()
+            .Where(e => e.gameObject.scene.IsValid() && e.GetComponent<UIInput>() != null)
+            .OrderBy(e => e.GetComponent<UIInput>().onSubmit.Count).FirstOrDefault();
+        if (template == null)
+            return null;
+        KAEditBox edit = Object.Instantiate(template.gameObject, row).GetComponent<KAEditBox>();
+        edit.name = "ValueBox";
+        edit.transform.localPosition = position;
+        edit._DefaultText = new LocaleString("");
+        UIInput input = edit.GetComponent<UIInput>();
+        input.onSubmit.Clear();
+        input.onChange.Clear();
+        input.characterLimit = 12;
+        // KAEditBox installs its own onValidate (accepts anything); a custom validator makes NGUI skip its
+        // built-in Integer/Float validation, so replace it with ours.
+        input.onValidate = whole ? ValidateInteger : ValidateFloat;
+        const int height = 44;
+        UISprite bg = edit.GetComponentsInChildren<UISprite>(true).FirstOrDefault();
+        if (bg != null)
+        {
+            bg.transform.parent.localPosition = Vector3.zero; // the chat background sits under an offset holder
+            bg.transform.localPosition = Vector3.zero;
+            bg.width = (int)width;
+            bg.height = height;
+            bg.depth = 2; // the chat background sits at -3, i.e. under the row's own background
+            if (fieldStyle != null)
+            {
+                bg.atlas = fieldStyle.atlas;
+                bg.spriteName = fieldStyle.spriteName;
+                bg.type = fieldStyle.type;
+                bg.color = fieldStyle.color;
+            }
+        }
+        UILabel label = input.label;
+        label.width = (int)width - 16;
+        label.height = height - 8;
+        label.alignment = NGUIText.Alignment.Center;
+        label.pivot = UIWidget.Pivot.Center;
+        label.transform.localPosition = Vector3.zero;
+        label.depth = 4;
+        BoxCollider col = edit.GetComponent<BoxCollider>();
+        col.center = Vector3.zero; // the chat box's collider is offset for its own layout
+        col.size = new Vector3(width, height, 1);
+        return input;
     }
 
     private static void AddHeader(UiSettingsMenu m, KAWidget template, string text)
@@ -184,7 +370,9 @@ internal static class Rows
         return $"{e.Definition.Key}   {value}";
     }
 
-    private static string Format(object number) => number is float or double ? Convert.ToDouble(number).ToString("0.###") : number.ToString();
+    private static string Format(object number) => number is float or double
+        ? Convert.ToDouble(number).ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)
+        : number.ToString();
 
     // ------------------------------------------------------------------ clicks
 
@@ -208,7 +396,7 @@ internal static class Rows
             entry.BoxedValue = !b;
             (w as KAToggleButton)?.SetChecked(!b);
         }
-        else if (type == typeof(KeyCode) || type == typeof(KeyboardShortcut))
+        else if (IsKey(type))
         {
             if (capturing == w)
                 capturing = null; // clicking again cancels
@@ -260,24 +448,37 @@ internal static class Rows
         w.SetText(Label(entry, "press a key...  (Esc cancels)"));
         yield return null; // skip the frame of the click itself
 
+        KeyCode released = KeyCode.None; // the key we wait on before releasing the input guard
         while (capturing == w)
         {
-            if (Input.GetKeyDown(KeyCode.Escape))
-                break;
-            KeyCode pressed = CapturableKeys.FirstOrDefault(Input.GetKeyDown);
+            InputGuard.Bypass = true;
+            bool cancel = Input.GetKeyDown(KeyCode.Escape);
+            KeyCode pressed = cancel ? KeyCode.Escape : CapturableKeys.FirstOrDefault(Input.GetKeyDown);
+            KeyCode[] held = pressed == KeyCode.None ? null : Modifiers.Where(k => k != pressed && Input.GetKey(k)).ToArray();
+            InputGuard.Bypass = false;
             if (pressed != KeyCode.None)
             {
-                if (entry.SettingType == typeof(KeyboardShortcut))
-                    entry.BoxedValue = new KeyboardShortcut(pressed, Modifiers.Where(k => k != pressed && Input.GetKey(k)).ToArray());
-                else
-                    entry.BoxedValue = pressed;
+                if (!cancel)
+                    entry.BoxedValue = entry.SettingType == typeof(KeyboardShortcut) ? new KeyboardShortcut(pressed, held) : pressed;
+                released = pressed;
                 break;
             }
             yield return null;
         }
-        if (capturing == w)
-            capturing = null;
         if (w != null)
             w.SetText(Label(entry));
+        // Keep game actions and hotkeys blocked until the key comes back up, or its key-up (e.g. K for the
+        // journal, now bound to K) would fire right after binding.
+        while (capturing == w && released != KeyCode.None)
+        {
+            InputGuard.Bypass = true;
+            bool down = Input.GetKey(released);
+            InputGuard.Bypass = false;
+            if (!down)
+                break;
+            yield return null;
+        }
+        if (capturing == w)
+            capturing = null;
     }
 }
