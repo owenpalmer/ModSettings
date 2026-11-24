@@ -95,7 +95,16 @@ internal static class ModsTab
         // Each tab caches its radio-group siblings on first use; reset so they all include ours.
         foreach (KAToggleButton t in tabs.GetComponentsInChildren<KAToggleButton>(true))
             Traverse.Create(t).Field("mToggleButtons").SetValue(null);
+        // The page and the settings modal are built on the tab's first click (BuildPage): most opens never show them,
+        // and building them costs ~25 ms of every open otherwise.
+    }
 
+    /// <summary>The Mods page (cards + status line) and the settings modal, unless this window has them already.</summary>
+    private static void BuildPage(UiOptions ui)
+    {
+        Transform center = ui.transform.Find("Anchor-Center");
+        if (center.Find(PageName) != null)
+            return;
         // Page: the mod cards in the Gameplay page menu's spot, with a status line under them.
         Transform gameplay = center.Find("TabPageGameplay");
         var page = new GameObject(PageName) { layer = gameplay.gameObject.layer };
@@ -147,6 +156,7 @@ internal static class ModsTab
 
     private static void ShowPage(UiOptions ui)
     {
+        BuildPage(ui);
         Transform center = ui.transform.Find("Anchor-Center");
         Transform page = center.Find(PageName);
         if (page == null)
