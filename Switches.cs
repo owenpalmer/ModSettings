@@ -2,17 +2,19 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using BepInEx;
 using BepInEx.Bootstrap;
 using SoDMods.ModSwitch;
-using UnityEngine;
 
 namespace SoDMods.ModSettings;
 
 /// <summary>
-/// Plugin on/off switches for the Mods list. BepInEx can't unload a plugin, so a switch only takes effect at the
+/// Plugin on/off switches for the Mods list. BepInEx can't unload a plugin, so a switch normally takes effect at the
 /// next launch: the ModSwitch preloader patcher renames Foo.dll &lt;-&gt; Foo.dll.disabled before the Chainloader
 /// runs. Here we list every plugin file (loaded, switched off, or not loaded) and write ModSwitch's switch file.
+/// A loaded plugin that implements the runtime hooks (<see cref="DisableHookName"/>, <see cref="EnableHookName"/>)
+/// is also switched right away; it promises to undo/redo its own effects.
 /// </summary>
 internal static class Switches
 {
@@ -22,13 +24,27 @@ internal static class Switches
         public PluginInfo Info;                 // set when the Chainloader loaded it
         public List<string> HardDependencies;
         public bool IsOff;                      // its file is *.dll.disabled this session
+        public bool LiveOff;                    // loaded, but switched off with its runtime hook
         public bool SavedOff;                   // what the switch file says for the next launch
         public bool WantOff;                    // the checkbox (staged until Apply saves it)
         public bool Loaded => Info?.Instance != null;
-        public bool Pending => WantOff != IsOff;    // differs from what's running
+        public bool Running => Loaded && !LiveOff;
+        public bool RunningOff => IsOff || LiveOff;
+        public bool Pending => WantOff != RunningOff; // differs from what's running
         public bool Unsaved => WantOff != SavedOff;
+        /// <summary>Has both runtime hooks; turning it back on also needs it to have been switched off live.</summary>
+        public bool CanSwitchLive => Loaded && Hook(Info.Instance, DisableHookName) != null && Hook(Info.Instance, EnableHookName) != null;
+        /// <summary>Whether Apply would switch it right away (ignoring dependencies).</summary>
+        public bool SwitchesLive => CanSwitchLive && (WantOff || LiveOff);
         public string Key => SwitchState.EnabledName(Path.GetFullPath(File)); // the patcher switches per file
     }
+
+    /// <summary>Optional methods on a plugin class (any visibility, no parameters, found by name so the mod needs no
+    /// reference to us): turn everything the mod does off / back on without a restart.</summary>
+    public const string DisableHookName = "OnModDisable", EnableHookName = "OnModEnable";
+
+    // Plugins switched off with their hook this session (Mod objects are rebuilt every time the page opens).
+    private static readonly HashSet<string> liveOff = new();
 
     // Metadata read from files the Chainloader didn't load, by path and write time.
     private static readonly Dictionary<string, (DateTime time, List<SwitchState.PluginMeta> plugins)> metaCache = new();
@@ -37,21 +53,6 @@ internal static class Switches
     public static bool PatcherInstalled =>
         AppDomain.CurrentDomain.GetAssemblies().Any(a => a.GetName().Name == "ModSwitch") ||
         (Directory.Exists(Paths.PatcherPluginPath) && Directory.GetFiles(Paths.PatcherPluginPath, "ModSwitch.dll", SearchOption.AllDirectories).Length > 0);
-
-    /// <summary>play.sh relaunches the game when it quits leaving this file (SOD_RELAUNCH_FILE, a name in the game
-    /// folder). Not an exit code: the modded client usually crashes in Unity's teardown, which replaces it.</summary>
-    private static string RelaunchFile =>
-        Environment.GetEnvironmentVariable("SOD_RELAUNCH_FILE") is { Length: > 0 } name ? Path.Combine(Paths.GameRootPath, name) : null;
-
-    public static bool CanRestart => RelaunchFile != null;
-
-    /// <summary>A normal quit (the game's quit handlers still run), after leaving play.sh the relaunch request.</summary>
-    public static void Restart()
-    {
-        File.WriteAllText(RelaunchFile, "Written by ModSettings: play.sh relaunches the game when it finds this file.\n");
-        ModsTab.Log.LogMessage("Restarting the game to apply mod switches");
-        Application.Quit();
-    }
 
     public static List<Mod> Scan()
     {
@@ -99,7 +100,10 @@ internal static class Switches
                 foreach (Mod m in file)
                     m.SavedOff = true;
         foreach (Mod m in mods)
+        {
+            m.LiveOff = m.Loaded && liveOff.Contains(m.Guid);
             m.WantOff = m.SavedOff;
+        }
         return mods;
     }
 
@@ -138,6 +142,53 @@ internal static class Switches
         }));
         foreach (Mod m in mods)
             m.SavedOff = m.WantOff;
+    }
+
+    private static MethodInfo Hook(BaseUnityPlugin plugin, string name)
+    {
+        MethodInfo m = plugin.GetType().GetMethod(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic, null, Type.EmptyTypes, null);
+        return m != null && m.ReturnType == typeof(void) ? m : null;
+    }
+
+    /// <summary>Switches every pending mod that has the runtime hooks, in dependency order: a mod goes off only once
+    /// nothing running needs it, and comes back only once everything it needs runs. Returns the mods whose hook threw
+    /// (they're left to the next launch, like mods without hooks).</summary>
+    public static List<Mod> SwitchLive(List<Mod> mods)
+    {
+        var failed = new List<Mod>();
+        var todo = mods.Where(m => m.Pending && m.SwitchesLive).ToList();
+        for (bool progress = true; progress;)
+        {
+            progress = false;
+            foreach (Mod m in todo.ToList())
+            {
+                bool blocked = m.WantOff
+                    ? mods.Any(d => d != m && d.Running && d.HardDependencies.Contains(m.Guid))
+                    : m.HardDependencies.Any(g => mods.FirstOrDefault(d => d.Guid == g) is { Running: false });
+                if (blocked)
+                    continue;
+                todo.Remove(m);
+                progress = true;
+                string hook = m.WantOff ? DisableHookName : EnableHookName;
+                try
+                {
+                    Hook(m.Info.Instance, hook).Invoke(m.Info.Instance, null);
+                }
+                catch (Exception e)
+                {
+                    ModsTab.Log.LogError($"{m.Name}: {hook} failed; the switch applies at the next launch.\n{(e as TargetInvocationException)?.InnerException ?? e}");
+                    failed.Add(m);
+                    continue;
+                }
+                m.LiveOff = m.WantOff;
+                if (m.LiveOff)
+                    liveOff.Add(m.Guid);
+                else
+                    liveOff.Remove(m.Guid);
+                ModsTab.Log.LogMessage($"Turned {(m.LiveOff ? "off" : "on")} {m.Name} without a restart");
+            }
+        }
+        return failed;
     }
 
     /// <summary>Mods staying on that need <paramref name="mod"/>, directly or through each other.</summary>

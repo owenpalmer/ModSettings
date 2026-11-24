@@ -129,13 +129,14 @@ register on rows. Fixes (now in `Lists.cs`):
   with `Paths.BepInExAssemblyDirectory`. Read DLLs from a `MemoryStream` copy so no handle blocks the rename.
 - **Testing without the game**: a net472 console harness run under the prefix's wine-mono can call
   `Paths.SetExecutablePath` (internal; via reflection) on a scratch copy of `BepInEx/` and then `Patcher.Initialize()`.
-- **Previewing the restart prompt live**: `Assembly.Load(bytes of ModSwitch.dll)` makes it count as installed and
-  `Environment.SetEnvironmentVariable("SOD_RELAUNCH_FILE", "relaunch.request")` makes Apply offer a restart; answer
-  No and unset it afterwards (the running play.sh may not relaunch).
-- **Restart = marker file, not exit code**: the dev client crashes on every quit (Mono GC fault in Unity's teardown,
-  after exceptions in the game's `SanctuaryPet.OnDestroy` -> `GlowManager`; see `Player.log` in the prefix's
-  `AppData/LocalLow/JumpStart/SoD/`), so `Application.Quit(42)` never reached play.sh. The game's
-  `OnApplicationQuit` handlers (Money sync, MMO disconnect) run before that crash, so restart still uses a normal
-  quit and leaves `relaunch.request` for play.sh.
+- **No automatic restart** (tried and dropped): "Restart now" quit the game and play.sh relaunched it, first on exit
+  code 42, then on a `relaunch.request` marker file because the dev client crashes on every quit (Mono GC fault in
+  Unity's teardown after exceptions in the game's `SanctuaryPet.OnDestroy` -> `GlowManager`; see `Player.log` in
+  the prefix's `AppData/LocalLow/JumpStart/SoD/`) and the crash replaces the exit code. It worked, but the
+  relaunch took ~30 s with no window, so players couldn't tell. Now Apply just says which mods change on restart.
+- **Runtime hooks** (`OnModDisable`/`OnModEnable`, see README): tested with a throwaway plugin defined through
+  DevBridge and registered by hand in `Chainloader.PluginInfos` (PluginInfo setters are internal: set them with
+  `Traverse`; a plugin class compiled in memory gets no `Config`, so give it one). Live-off state is kept in a static
+  set because the Mod objects are rebuilt every time the page opens.
 - `play.sh` edits are safe while it runs (the editor replaces the file; bash keeps reading the old, deleted one),
   but they only apply from the next launch.

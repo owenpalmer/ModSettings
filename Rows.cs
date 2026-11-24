@@ -60,7 +60,7 @@ internal static class Rows
     // ------------------------------------------------------------------ the Mods page
 
     /// <summary>One row per plugin (loaded, switched off, or not loaded), each with an on/off checkbox. Ticks are
-    /// staged; the page's Apply button (<paramref name="apply"/>) saves them and offers a restart, and
+    /// staged; the page's Apply button (<paramref name="apply"/>) saves them (switching mods with runtime hooks), and
     /// <paramref name="status"/> beside it says what's pending.</summary>
     public static void PopulateMods(UiSettingsMenu m, Transform templates, KAWidget apply, UILabel status)
     {
@@ -129,12 +129,12 @@ internal static class Rows
             int count = mod.Loaded ? EditableEntries(mod.Info).Count() : 0;
             List<Switches.Mod> offDeps = mod.WantOff ? new List<Switches.Mod>() : Switches.OffDependencies(mods, mod);
             string detail = offDeps.Count > 0 ? "needs " + Names(offDeps)
-                : mod.Pending ? (mod.WantOff ? "off after restart" : "on after restart")
-                : mod.IsOff ? "off"
+                : mod.Pending ? (mod.WantOff ? "off" : "on") + (mod.Unsaved && mod.SwitchesLive ? " once applied" : " after restart")
+                : mod.RunningOff ? "off"
                 : !mod.Loaded ? Switches.NotLoadedReason(mods, mod)
                 : count == 0 ? "no settings" : count == 1 ? "1 setting" : $"{count} settings";
             w.SetText($"{mod.Name}   v{mod.Version}   ({detail})");
-            SetLabelColor(w, offDeps.Count > 0 ? WarningColor : mod.Pending ? HeaderColor : count > 0 ? normalColor : DisabledColor);
+            SetLabelColor(w, offDeps.Count > 0 ? WarningColor : mod.Pending ? HeaderColor : count > 0 && !mod.RunningOff ? normalColor : DisabledColor);
             UISprite box = w.transform.Find("Switch")?.GetComponent<UISprite>();
             if (box != null)
                 box.spriteName = mod.WantOff ? CheckOff : CheckOn;
@@ -161,20 +161,24 @@ internal static class Rows
 
     private static string Changes(int n) => n == 1 ? "1 change" : $"{n} changes";
 
-    /// <summary>The page's Apply button: saves the ticks to the switch file and offers to restart the game.</summary>
+    /// <summary>The page's Apply button: saves the ticks to the switch file (for the next launch), switches mods that
+    /// have runtime hooks right away, and says which changes wait for a restart.</summary>
     internal static void OnApplyClicked()
     {
         if (modWidgets.Keys.Any(m => m.Unsaved))
             Switches.Save(mods);
+        List<Switches.Mod> failed = Switches.SwitchLive(mods);
         RefreshMods();
+        List<Switches.Mod> waiting = modWidgets.Keys.Where(m => m.Pending).OrderBy(m => m.Name).ToList();
+        if (waiting.Count == 0)
+            return; // everything switched live (or the changes were undone)
+        string direction = waiting.All(m => m.WantOff) ? "off" : waiting.All(m => !m.WantOff) ? "on" : "on or off";
+        string text = $"{Names(waiting)} will turn {direction} when you restart the game.";
+        if (failed.Count > 0)
+            text += $"\n{Names(failed)} couldn't switch while the game runs (see the BepInEx log).";
         if (!Switches.PatcherInstalled)
-            Dialog.Tell("Saved, but the ModSwitch patcher isn't installed in BepInEx/patchers, so nothing changes until it is.");
-        else if (!modWidgets.Keys.Any(m => m.Pending))
-            return; // changes undone: what's running already matches
-        else if (Switches.CanRestart)
-            Dialog.Ask("Mod changes saved. Restart the game now to apply them?", Switches.Restart);
-        else
-            Dialog.Tell("Mod changes saved. They take effect the next time you start the game.");
+            text = "Saved, but the ModSwitch patcher isn't installed in BepInEx/patchers, so nothing changes until it is.";
+        Dialog.Tell(text);
     }
 
     private static void OnSwitchClicked(Switches.Mod mod)
@@ -274,8 +278,8 @@ internal static class Rows
 
     private static IEnumerable<ConfigEntryBase> EditableEntries(PluginInfo info)
     {
-        ConfigFile config = info.Instance.Config;
-        return config.Keys.Select(k => config[k]).Where(IsEditable);
+        ConfigFile config = info.Instance?.Config;
+        return config == null ? Enumerable.Empty<ConfigEntryBase>() : config.Keys.Select(k => config[k]).Where(IsEditable);
     }
 
     private static bool IsEditable(ConfigEntryBase e)
