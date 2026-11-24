@@ -31,8 +31,8 @@ internal static class Rows
     private static readonly Dictionary<KAWidget, ConfigEntryBase> settingRows = new();
     private static List<Switches.Mod> mods = new();
     private static readonly Dictionary<Switches.Mod, KAWidget> modWidgets = new();
-    private static KAWidget statusRow;
-    private static bool statusClickable;
+    private static KAWidget applyButton;
+    private static UILabel statusLabel;
     private static Color normalColor = Color.white;
     private static int baseFontSize = 26;
     private const int MinRowFontSize = 20;
@@ -59,14 +59,17 @@ internal static class Rows
 
     // ------------------------------------------------------------------ the Mods page
 
-    /// <summary>One row per plugin (loaded, switched off, or not loaded), each with an on/off checkbox, under a
-    /// status row that says when a restart is needed (and offers one when play.sh can relaunch the game).</summary>
-    public static void PopulateMods(UiSettingsMenu m, Transform templates)
+    /// <summary>One row per plugin (loaded, switched off, or not loaded), each with an on/off checkbox. Ticks are
+    /// staged; the page's Apply button (<paramref name="apply"/>) saves them and offers a restart, and
+    /// <paramref name="status"/> beside it says what's pending.</summary>
+    public static void PopulateMods(UiSettingsMenu m, Transform templates, KAWidget apply, UILabel status)
     {
         m.ClearItems();
         modRows.Clear();
         modWidgets.Clear();
         modsMenu = m;
+        applyButton = apply;
+        statusLabel = status;
         KAWidget template = templates.Find("BtnSettingsTemplate").GetComponent<KAWidget>();
         UILabel templateLabel = template.transform.Find("Label").GetComponent<UILabel>();
         normalColor = templateLabel.color;
@@ -75,7 +78,6 @@ internal static class Rows
         Transform check = templates.Find("PfUINamesVisibilitySettings/BtnYourName/IcoCheckmark");
 
         mods = Switches.Scan();
-        statusRow = AddButton(m, template, "ModsStatus", "");
         foreach (Switches.Mod mod in mods.Where(x => x.Guid != Plugin.Guid).OrderBy(x => x.Name))
         {
             KAWidget w = AddButton(m, template, $"ModRow_{mod.Guid}", mod.Name);
@@ -115,7 +117,7 @@ internal static class Rows
         UIEventListener.Get(box).onClick += _ => ModsTab.Guard(() => OnSwitchClicked(mod));
     }
 
-    /// <summary>Updates the status row and every mod row's text, colour and checkbox from <see cref="mods"/>.</summary>
+    /// <summary>Updates every mod row's text, colour and checkbox, the status line and the Apply button.</summary>
     private static void RefreshMods()
     {
         foreach (var pair in modWidgets)
@@ -146,31 +148,33 @@ internal static class Rows
         foreach (UILabel l in labels)
             l.fontSize = size;
 
-        int pending = modWidgets.Keys.Count(m => m.Pending);
-        string s = pending == 1 ? "" : "s";
-        statusClickable = false;
-        if (!Switches.PatcherInstalled)
-            SetStatus("Switches apply only with ModSwitch in BepInEx/patchers", WarningColor);
-        else if (pending == 0)
-            SetStatus("Tick a mod to turn it on or off (applies after a restart)", DisabledColor);
-        else if (Switches.RelaunchCode != null)
-        {
-            statusClickable = true;
-            SetStatus($"Restart now to apply ({pending} change{s})", normalColor);
-        }
-        else
-            SetStatus($"Restart the game to apply ({pending} change{s})", HeaderColor);
+        int pending = modWidgets.Keys.Count(m => m.Pending), unsaved = modWidgets.Keys.Count(m => m.Unsaved);
+        applyButton?.SetDisabled(pending == 0 && unsaved == 0);
+        if (statusLabel == null)
+            return;
+        (statusLabel.text, statusLabel.color) =
+            !Switches.PatcherInstalled ? ("Switches need ModSwitch in BepInEx/patchers", WarningColor)
+            : unsaved > 0 ? ($"{Changes(unsaved)} not saved yet: press Apply", HeaderColor)
+            : pending > 0 ? ($"Restart the game to apply {Changes(pending)}", HeaderColor)
+            : ("Tick mods on or off, then press Apply", DisabledColor);
     }
 
-    /// <summary>The status row is plain text, or a button when it offers a restart.</summary>
-    private static void SetStatus(string text, Color color)
+    private static string Changes(int n) => n == 1 ? "1 change" : $"{n} changes";
+
+    /// <summary>The page's Apply button: saves the ticks to the switch file and offers to restart the game.</summary>
+    internal static void OnApplyClicked()
     {
-        statusRow.SetText(text);
-        SetLabelColor(statusRow, color);
-        statusRow.transform.Find("Background")?.gameObject.SetActive(statusClickable);
-        BoxCollider col = statusRow.GetComponent<BoxCollider>();
-        if (col != null)
-            col.enabled = statusClickable;
+        if (modWidgets.Keys.Any(m => m.Unsaved))
+            Switches.Save(mods);
+        RefreshMods();
+        if (!Switches.PatcherInstalled)
+            Dialog.Tell("Saved, but the ModSwitch patcher isn't installed in BepInEx/patchers, so nothing changes until it is.");
+        else if (!modWidgets.Keys.Any(m => m.Pending))
+            return; // changes undone: what's running already matches
+        else if (Switches.RelaunchCode != null)
+            Dialog.Ask("Mod changes saved. Restart the game now to apply them?", Switches.Restart);
+        else
+            Dialog.Tell("Mod changes saved. They take effect the next time you start the game.");
     }
 
     private static void OnSwitchClicked(Switches.Mod mod)
@@ -200,16 +204,10 @@ internal static class Rows
 
     private static void Switch(IEnumerable<Switches.Mod> list, bool on)
     {
-        try
-        {
-            foreach (Switches.Mod m in list)
-                Switches.Set(mods, m, on);
-        }
-        finally
-        {
-            if (modsMenu != null && modsMenu.gameObject.activeInHierarchy)
-                RefreshMods();
-        }
+        foreach (Switches.Mod m in list)
+            Switches.Stage(mods, m, on);
+        if (modsMenu != null && modsMenu.gameObject.activeInHierarchy)
+            RefreshMods();
     }
 
     private static string Names(IEnumerable<Switches.Mod> list) => string.Join(", ", list.Select(m => m.Name).ToArray());
@@ -628,9 +626,7 @@ internal static class Rows
     {
         if (inWidget == null)
             return;
-        if (__instance == modsMenu && inWidget == statusRow && statusClickable)
-            ModsTab.Guard(() => Dialog.Ask("Restart the game now to apply your mod changes?", Switches.Restart));
-        else if (__instance == modsMenu && modRows.TryGetValue(inWidget, out PluginInfo plugin))
+        if (__instance == modsMenu && modRows.TryGetValue(inWidget, out PluginInfo plugin))
             ModsTab.Guard(() => ModsTab.OpenModal(inWidget.GetComponentInParent<UiOptions>(), plugin));
         else if (__instance == settingsMenu && settingRows.TryGetValue(inWidget, out ConfigEntryBase entry))
             ModsTab.Guard(() => OnSettingClicked(inWidget, entry));

@@ -22,9 +22,11 @@ internal static class Switches
         public PluginInfo Info;                 // set when the Chainloader loaded it
         public List<string> HardDependencies;
         public bool IsOff;                      // its file is *.dll.disabled this session
-        public bool WantOff;                    // what the switch file says for the next launch
+        public bool SavedOff;                   // what the switch file says for the next launch
+        public bool WantOff;                    // the checkbox (staged until Apply saves it)
         public bool Loaded => Info?.Instance != null;
-        public bool Pending => WantOff != IsOff;
+        public bool Pending => WantOff != IsOff;    // differs from what's running
+        public bool Unsaved => WantOff != SavedOff;
         public string Key => SwitchState.EnabledName(Path.GetFullPath(File)); // the patcher switches per file
     }
 
@@ -84,12 +86,14 @@ internal static class Switches
             ModsTab.Log.LogWarning($"Ignoring {SwitchState.FileName} (it will be rewritten on the next switch): {e.Message}");
         }
         foreach (Mod m in mods)
-            m.WantOff = off == null ? m.IsOff : off.Contains(m.Guid) && !SwitchState.Protected.Contains(m.Guid);
+            m.SavedOff = off == null ? m.IsOff : off.Contains(m.Guid) && !SwitchState.Protected.Contains(m.Guid);
         // One file can hold several plugins; the patcher turns the file off if any of them is.
         foreach (var file in mods.GroupBy(m => m.Key, StringComparer.OrdinalIgnoreCase))
-            if (file.Any(m => m.WantOff))
+            if (file.Any(m => m.SavedOff))
                 foreach (Mod m in file)
-                    m.WantOff = true;
+                    m.SavedOff = true;
+        foreach (Mod m in mods)
+            m.WantOff = m.SavedOff;
         return mods;
     }
 
@@ -112,26 +116,22 @@ internal static class Switches
         return plugins;
     }
 
-    /// <summary>Sets a mod (and any plugin sharing its file) on or off for the next launch and saves the switch file.</summary>
-    public static void Set(List<Mod> mods, Mod mod, bool on)
+    /// <summary>Ticks or unticks a mod (and any plugin sharing its file); nothing is saved until <see cref="Save"/>.</summary>
+    public static void Stage(List<Mod> mods, Mod mod, bool on)
     {
-        List<Mod> file = mods.Where(m => string.Equals(m.Key, mod.Key, StringComparison.OrdinalIgnoreCase)).ToList();
-        bool[] before = file.Select(m => m.WantOff).ToArray();
-        foreach (Mod m in file)
+        foreach (Mod m in mods.Where(m => string.Equals(m.Key, mod.Key, StringComparison.OrdinalIgnoreCase)))
             m.WantOff = !on;
-        try
+    }
+
+    /// <summary>Writes the ticked state to the switch file, for ModSwitch to apply at the next launch.</summary>
+    public static void Save(List<Mod> mods)
+    {
+        SwitchState.Save(mods.Where(m => m.WantOff).Select(m => new SwitchState.Entry
         {
-            SwitchState.Save(mods.Where(m => m.WantOff).Select(m => new SwitchState.Entry
-            {
-                Guid = m.Guid, Name = m.Name, Path = SwitchState.RelativePath(m.File),
-            }));
-        }
-        catch
-        {
-            for (int i = 0; i < file.Count; i++)
-                file[i].WantOff = before[i];
-            throw;
-        }
+            Guid = m.Guid, Name = m.Name, Path = SwitchState.RelativePath(m.File),
+        }));
+        foreach (Mod m in mods)
+            m.SavedOff = m.WantOff;
     }
 
     /// <summary>Mods staying on that need <paramref name="mod"/>, directly or through each other.</summary>

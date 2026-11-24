@@ -118,14 +118,19 @@ register on rows. Fixes (now in `Lists.cs`):
   null, null, inDestroyOnClick: true)`, as UiOptions does for the MMO toggle. Answers arrive by `SendMessage` to
   the receiver GameObject, so `Dialog.cs` adds a tiny MonoBehaviour per question. It stacks fine over the Settings
   window and our modal. Press its buttons from the shell: `db.OnClick(<child KAWidget "YesBtn"/"NoBtn">)`.
-- **Status row** at the top keeps the row count fixed, so rows don't jump when the first change becomes pending.
+- **Apply button**: copy of `TabPageAudioVisual/PfUiGraphicSettings/BtnApply` in a bar under the (shortened) list.
+  `KAWidget.mUI` isn't serialized and is found on Start, so the copy reports clicks to UiOptions (our OnClick
+  postfix). GOTCHA: the original wears its disabled tint (grey, alpha 0.8), and enabling restores
+  `UIWidget.pOrgColorTint`, which isn't serialized either, so the copy stayed grey; copy each widget's
+  `pOrgColorTint` from the original. `SetDisabled(bool)` then greys/ungreys it like the game's.
 - **Preloader side** (ModSwitch): a patcher must not load `UnityEngine.CoreModule` (BepInEx patches it later), so
   no `Chainloader.ToPluginInfo` there (Chainloader's types reference UnityEngine); read `[BepInPlugin]` with Cecil.
   GOTCHA: decoding `[BepInDependency(guid, DependencyFlags)]` needs the enum's definition, so give Cecil a resolver
   with `Paths.BepInExAssemblyDirectory`. Read DLLs from a `MemoryStream` copy so no handle blocks the rename.
 - **Testing without the game**: a net472 console harness run under the prefix's wine-mono can call
   `Paths.SetExecutablePath` (internal; via reflection) on a scratch copy of `BepInEx/` and then `Patcher.Initialize()`.
-- **Previewing "Restart now" live**: `Assembly.Load(bytes of ModSwitch.dll)` makes it count as installed and
-  `Environment.SetEnvironmentVariable("SOD_RELAUNCH_CODE", "42")` enables the button; undo both afterwards.
+- **Previewing the restart prompt live**: `Assembly.Load(bytes of ModSwitch.dll)` makes it count as installed and
+  `Environment.SetEnvironmentVariable("SOD_RELAUNCH_CODE", "42")` makes Apply offer a restart; answer No and unset
+  it afterwards (the running play.sh may not relaunch).
 - `play.sh` edits are safe while it runs (the editor replaces the file; bash keeps reading the old, deleted one),
   but they only apply from the next launch.
