@@ -1,32 +1,25 @@
 using System;
-using UnityEngine;
 
 namespace SoDMods.ModSettings;
 
-/// <summary>A Yes/No question in the game's generic dialog (the one the MMO toggle uses). The dialog reports
-/// the answer with SendMessage, so each question gets a small receiver object.</summary>
-internal class Dialog : MonoBehaviour
+/// <summary>A Yes/No question in the game's generic dialog (the one the MMO toggle uses). The answer comes through
+/// its OnMessageReceived event, not SendMessage to a receiver object: adding one of our own MonoBehaviours fails
+/// after a hot reload (Unity resolves script classes by assembly and class name, and every reload is another
+/// "ModSettings" assembly).</summary>
+internal static class Dialog
 {
-    private Action yes, no;
+    private const string Yes = "Yes", No = "No";
 
     public static void Ask(string text, Action yes, Action no = null)
     {
-        var go = new GameObject("ModSettingsDialog");
-        var dialog = go.AddComponent<Dialog>();
-        dialog.yes = yes;
-        dialog.no = no;
-        if (GameUtilities.DisplayGenericDB("PfKAUIGenericDB", text, "Mods", go, nameof(OnYes), nameof(OnNo), null, null, inDestroyOnClick: true) == null)
-            Destroy(go);
-    }
-
-    private void OnYes() => Answer(yes);
-
-    private void OnNo() => Answer(no);
-
-    private void Answer(Action action)
-    {
-        Destroy(gameObject);
-        if (action != null)
-            ModsTab.Guard(action);
+        KAUIGenericDB db = GameUtilities.DisplayGenericDB("PfKAUIGenericDB", text, "Mods", null, Yes, No, null, null, inDestroyOnClick: true);
+        if (db == null)
+            return;
+        db.OnMessageReceived += message =>
+        {
+            Action answer = message == Yes ? yes : message == No ? no : null;
+            if (answer != null)
+                ModsTab.Guard(answer);
+        };
     }
 }

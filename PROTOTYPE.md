@@ -114,10 +114,12 @@ register on rows. Fixes (now in `Lists.cs`):
 - **One font size for all rows**: labels use `Overflow.ShrinkContent` + `maxLineCount = 1`; read each label's
   `finalFontSize` (touch `printedSize` first to force processing) and set every row's `fontSize` to the minimum,
   floored at 20 so one long row doesn't shrink the rest.
-- **Yes/No dialog**: `GameUtilities.DisplayGenericDB("PfKAUIGenericDB", text, title, receiverGO, "OnYes", "OnNo",
-  null, null, inDestroyOnClick: true)`, as UiOptions does for the MMO toggle. Answers arrive by `SendMessage` to
-  the receiver GameObject, so `Dialog.cs` adds a tiny MonoBehaviour per question. It stacks fine over the Settings
-  window and our modal. Press its buttons from the shell: `db.OnClick(<child KAWidget "YesBtn"/"NoBtn">)`.
+- **Yes/No dialog**: `GameUtilities.DisplayGenericDB("PfKAUIGenericDB", text, title, null, "Yes", "No", null, null,
+  inDestroyOnClick: true)`, as UiOptions does for the MMO toggle, answered through `KAUIGenericDB.OnMessageReceived`
+  (string = the button's message). GOTCHA: the game's way is `SendMessage` to a receiver GameObject, but
+  `AddComponent<OurMonoBehaviour>()` returns null after a hot reload (Unity resolves script classes by assembly +
+  class name, and every reload is another "ModSettings" assembly), so the dialog crashed. It stacks fine over the
+  Settings window and our modal. Press its buttons from the shell: `db.OnClick(<child KAWidget "YesBtn"/"NoBtn">)`.
 - **Apply button**: copy of `TabPageAudioVisual/PfUiGraphicSettings/BtnApply` in a bar under the (shortened) list.
   `KAWidget.mUI` isn't serialized and is found on Start, so the copy reports clicks to UiOptions (our OnClick
   postfix). GOTCHA: the original wears its disabled tint (grey, alpha 0.8), and enabling restores
