@@ -130,7 +130,12 @@ register on rows. Fixes (now in `Lists.cs`):
 - **Testing without the game**: a net472 console harness run under the prefix's wine-mono can call
   `Paths.SetExecutablePath` (internal; via reflection) on a scratch copy of `BepInEx/` and then `Patcher.Initialize()`.
 - **Previewing the restart prompt live**: `Assembly.Load(bytes of ModSwitch.dll)` makes it count as installed and
-  `Environment.SetEnvironmentVariable("SOD_RELAUNCH_CODE", "42")` makes Apply offer a restart; answer No and unset
-  it afterwards (the running play.sh may not relaunch).
+  `Environment.SetEnvironmentVariable("SOD_RELAUNCH_FILE", "relaunch.request")` makes Apply offer a restart; answer
+  No and unset it afterwards (the running play.sh may not relaunch).
+- **Restart = marker file, not exit code**: the dev client crashes on every quit (Mono GC fault in Unity's teardown,
+  after exceptions in the game's `SanctuaryPet.OnDestroy` -> `GlowManager`; see `Player.log` in the prefix's
+  `AppData/LocalLow/JumpStart/SoD/`), so `Application.Quit(42)` never reached play.sh. The game's
+  `OnApplicationQuit` handlers (Money sync, MMO disconnect) run before that crash, so restart still uses a normal
+  quit and leaves `relaunch.request` for play.sh.
 - `play.sh` edits are safe while it runs (the editor replaces the file; bash keeps reading the old, deleted one),
   but they only apply from the next launch.

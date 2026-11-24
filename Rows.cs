@@ -171,7 +171,7 @@ internal static class Rows
             Dialog.Tell("Saved, but the ModSwitch patcher isn't installed in BepInEx/patchers, so nothing changes until it is.");
         else if (!modWidgets.Keys.Any(m => m.Pending))
             return; // changes undone: what's running already matches
-        else if (Switches.RelaunchCode != null)
+        else if (Switches.CanRestart)
             Dialog.Ask("Mod changes saved. Restart the game now to apply them?", Switches.Restart);
         else
             Dialog.Tell("Mod changes saved. They take effect the next time you start the game.");

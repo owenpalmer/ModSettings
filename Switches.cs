@@ -38,13 +38,19 @@ internal static class Switches
         AppDomain.CurrentDomain.GetAssemblies().Any(a => a.GetName().Name == "ModSwitch") ||
         (Directory.Exists(Paths.PatcherPluginPath) && Directory.GetFiles(Paths.PatcherPluginPath, "ModSwitch.dll", SearchOption.AllDirectories).Length > 0);
 
-    /// <summary>The exit code play.sh relaunches the game on (it sets SOD_RELAUNCH_CODE), if any.</summary>
-    public static int? RelaunchCode => int.TryParse(Environment.GetEnvironmentVariable("SOD_RELAUNCH_CODE"), out int code) ? code : null;
+    /// <summary>play.sh relaunches the game when it quits leaving this file (SOD_RELAUNCH_FILE, a name in the game
+    /// folder). Not an exit code: the modded client usually crashes in Unity's teardown, which replaces it.</summary>
+    private static string RelaunchFile =>
+        Environment.GetEnvironmentVariable("SOD_RELAUNCH_FILE") is { Length: > 0 } name ? Path.Combine(Paths.GameRootPath, name) : null;
 
+    public static bool CanRestart => RelaunchFile != null;
+
+    /// <summary>A normal quit (the game's quit handlers still run), after leaving play.sh the relaunch request.</summary>
     public static void Restart()
     {
+        File.WriteAllText(RelaunchFile, "Written by ModSettings: play.sh relaunches the game when it finds this file.\n");
         ModsTab.Log.LogMessage("Restarting the game to apply mod switches");
-        Application.Quit(RelaunchCode ?? 0);
+        Application.Quit();
     }
 
     public static List<Mod> Scan()
