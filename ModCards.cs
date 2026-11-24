@@ -10,15 +10,17 @@ namespace SoDMods.ModSettings;
 /// <summary>
 /// The Mods page: one card per plugin (loaded, switched off, or not loaded), framed like the Audio/Visual page's
 /// panels:
-///   [Name  vX  status]                [on/off]
-///   [description]                  (Configure)
+///   [on/off]  [Name  vX  status]
+///             [description]          (Configure)
 /// A checkbox click takes effect at once: it's saved for the next launch (ModSwitch) and mods with runtime hooks
 /// switch right away; the line under the list says which changes wait for a restart.
 /// </summary>
 internal static class ModCards
 {
-    public const float CellHeight = 120; // card + gap: the list grid's cell height
-    private const float CardHeight = 104, Pad = 24;
+    public const float CellHeight = 130; // card + gap: the list grid's cell height
+    private const float CardHeight = 116, Pad = 24;
+    // The frame's gold line sits ~9 units inside its rect; text stays within these insets from the card's edge.
+    private const float InsetTop = 16, InsetBottom = 18;
     private static readonly Color DescriptionColor = new(0.71f, 0.69f, 0.63f);
     private static readonly Color WarningColor = new(1f, 0.55f, 0.2f);
     // The name-visibility popup's checkbox sprites.
@@ -90,25 +92,35 @@ internal static class ModCards
             frame.depth = 0;
         }
 
+        // [checkbox] [title / description] [Configure], the controls centred vertically. Both labels hang from their
+        // top edge in a fixed box and shrink to fit it, so text never leaves the frame.
+        const float titleHeight = 30, gap = 4, checkSpace = 42, buttonHalfWidth = 54;
+        const float controlsY = 5; // the frame's visual centre: its bottom edge is thicker than its top
+        bool configurable = parts.Button != null && HasSettings(mod);
+        float buttonX = w / 2 - 20 - buttonHalfWidth;
+        float textLeft = left + Pad + checkSpace, textRight = configurable ? buttonX - buttonHalfWidth - 14 : w / 2 - Pad;
+        float textTop = top - InsetTop, textBottom = -top + InsetBottom, descriptionTop = textTop - titleHeight - gap;
         UILabel title = card.transform.Find("Label").GetComponent<UILabel>();
-        Place(title, new Vector3(left + Pad, top - 28, 0), (int)(w - Pad - 80), 34, 24, 1);
+        Place(title, new Vector3(textLeft, textTop, 0), (int)(textRight - textLeft), (int)titleHeight, 24, 1);
         title.supportEncoding = true; // version and status are coloured inline
 
         UILabel description = Object.Instantiate(title.gameObject, card.transform).GetComponent<UILabel>();
         description.name = "Description";
-        Place(description, new Vector3(left + Pad, -top + 30, 0), (int)(w - Pad - 150), 44, 18, 2);
+        Place(description, new Vector3(textLeft, descriptionTop, 0), (int)(textRight - textLeft), (int)(descriptionTop - textBottom), 18, 2);
+        description.supportEncoding = false;
         description.color = DescriptionColor;
 
         if (parts.Check != null)
-            AddCheckbox(m, card, parts.Check, mod, new Vector3(w / 2 - 36, top - 28, 0));
-        if (parts.Button != null && HasSettings(mod))
-            AddConfigure(m, card, parts.Button, mod, new Vector3(w / 2 - 72, -top + 30, 0));
+            AddCheckbox(m, card, parts.Check, mod, new Vector3(left + Pad + 12, controlsY, 0));
+        if (configurable)
+            AddConfigure(m, card, parts.Button, mod, new Vector3(buttonX, controlsY, 0));
         return card;
     }
 
+    /// <summary>Positions a label by its top-left corner.</summary>
     private static void Place(UILabel label, Vector3 position, int width, int height, int fontSize, int lines)
     {
-        label.pivot = UIWidget.Pivot.Left;
+        label.pivot = UIWidget.Pivot.TopLeft;
         label.alignment = NGUIText.Alignment.Left;
         label.overflowMethod = UILabel.Overflow.ShrinkContent;
         label.maxLineCount = lines;
