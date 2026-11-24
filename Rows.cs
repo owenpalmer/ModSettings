@@ -11,8 +11,8 @@ using Object = UnityEngine.Object;
 namespace SoDMods.ModSettings;
 
 /// <summary>
-/// Fills the two lists: the Mods page (one row per installed mod) and the settings modal (one row per
-/// setting of the clicked mod). Setting rows by type:
+/// Fills the settings modal's list (one row per setting of the clicked mod; the Mods page's cards are
+/// <see cref="ModCards"/>) and holds row helpers both use. Setting rows by type:
 ///   bool                       -> toggle (the game's MMO-style toggle button)
 ///   KeyCode / KeyboardShortcut -> click, then press a key (modifiers held count for shortcuts)
 ///   enum                       -> click to cycle values
@@ -21,21 +21,11 @@ namespace SoDMods.ModSettings;
 /// </summary>
 internal static class Rows
 {
-    private static readonly Color HeaderColor = new(0.839f, 0.616f, 0.267f); // the selected tab's gold
-    private static readonly Color DisabledColor = new(0.6f, 0.6f, 0.6f);
-    private static readonly Color WarningColor = new(1f, 0.55f, 0.2f);
-    private const string CheckOn = "AniDWDragonsBaseTeammateSelectedSelected", CheckOff = "AniDWDragonsBaseTeammateSelectedIdle";
+    internal static readonly Color HeaderColor = new(0.839f, 0.616f, 0.267f); // the selected tab's gold
+    internal static readonly Color DisabledColor = new(0.6f, 0.6f, 0.6f);
 
-    private static KAUIMenu modsMenu, settingsMenu;
-    private static readonly Dictionary<KAWidget, PluginInfo> modRows = new();
+    private static KAUIMenu settingsMenu;
     private static readonly Dictionary<KAWidget, ConfigEntryBase> settingRows = new();
-    private static List<Switches.Mod> mods = new();
-    private static readonly Dictionary<Switches.Mod, KAWidget> modWidgets = new();
-    private static KAWidget applyButton;
-    private static UILabel statusLabel;
-    private static Color normalColor = Color.white;
-    private static int baseFontSize = 26;
-    private const int MinRowFontSize = 20;
     private static KAWidget capturing;
 
     // Every key except "None" and mouse buttons (the click that starts capturing is a mouse button).
@@ -54,167 +44,8 @@ internal static class Rows
     }
 
     public static bool AnyListVisible() =>
-        (modsMenu != null && modsMenu.gameObject.activeInHierarchy) ||
+        (ModCards.Menu != null && ModCards.Menu.gameObject.activeInHierarchy) ||
         (settingsMenu != null && settingsMenu.gameObject.activeInHierarchy);
-
-    // ------------------------------------------------------------------ the Mods page
-
-    /// <summary>One row per plugin (loaded, switched off, or not loaded), each with an on/off checkbox. Ticks are
-    /// staged; the page's Apply button (<paramref name="apply"/>) saves them (switching mods with runtime hooks), and
-    /// <paramref name="status"/> beside it says what's pending.</summary>
-    public static void PopulateMods(UiSettingsMenu m, Transform templates, KAWidget apply, UILabel status)
-    {
-        m.ClearItems();
-        modRows.Clear();
-        modWidgets.Clear();
-        modsMenu = m;
-        applyButton = apply;
-        statusLabel = status;
-        KAWidget template = templates.Find("BtnSettingsTemplate").GetComponent<KAWidget>();
-        UILabel templateLabel = template.transform.Find("Label").GetComponent<UILabel>();
-        normalColor = templateLabel.color;
-        baseFontSize = templateLabel.fontSize;
-        // The name-visibility popup's checkbox (Selected = ticked, Idle = empty).
-        Transform check = templates.Find("PfUINamesVisibilitySettings/BtnYourName/IcoCheckmark");
-
-        mods = Switches.Scan();
-        foreach (Switches.Mod mod in mods.Where(x => x.Guid != Plugin.Guid).OrderBy(x => x.Name))
-        {
-            KAWidget w = AddButton(m, template, $"ModRow_{mod.Guid}", mod.Name);
-            modWidgets[mod] = w;
-            if (mod.Loaded && EditableEntries(mod.Info).Any())
-                modRows[w] = mod.Info;
-            else
-                Disable(w);
-            if (check != null)
-                AddSwitch(m, w, check, mod);
-        }
-        RefreshMods();
-        SetArrowStep(m);
-    }
-
-    private static void AddSwitch(UiSettingsMenu m, KAWidget row, Transform template, Switches.Mod mod)
-    {
-        float half = Lists.RowWidth(m) / 2f;
-        // Make room on the right for the checkbox.
-        UILabel label = row.transform.Find("Label").GetComponent<UILabel>();
-        label.width = (int)(half * 2 - 110);
-        label.transform.localPosition = new Vector3(-25, label.transform.localPosition.y, 0);
-        label.overflowMethod = UILabel.Overflow.ShrinkContent; // one line, smaller font when long
-        label.maxLineCount = 1;
-
-        GameObject box = Object.Instantiate(template.gameObject, row.transform);
-        box.name = "Switch";
-        box.SetActive(true);
-        box.transform.localPosition = new Vector3(half - 40, 0, 0);
-        box.transform.localScale = Vector3.one;
-        UISprite sprite = box.GetComponent<UISprite>();
-        sprite.enabled = true; // hidden in the template's closed popup
-        UISprite bg = row.transform.Find("Background")?.GetComponent<UISprite>();
-        sprite.depth = (bg != null ? bg.depth : 0) + 2;
-        box.AddComponent<BoxCollider>().size = new Vector3(70, 60, 1);
-        box.AddComponent<UIDragScrollView>().scrollView = m.GetComponent<KAUIDraggablePanel>();
-        UIEventListener.Get(box).onClick += _ => ModsTab.Guard(() => OnSwitchClicked(mod));
-    }
-
-    /// <summary>Updates every mod row's text, colour and checkbox, the status line and the Apply button.</summary>
-    private static void RefreshMods()
-    {
-        foreach (var pair in modWidgets)
-        {
-            Switches.Mod mod = pair.Key;
-            KAWidget w = pair.Value;
-            if (w == null)
-                continue;
-            int count = mod.Loaded ? EditableEntries(mod.Info).Count() : 0;
-            List<Switches.Mod> offDeps = mod.WantOff ? new List<Switches.Mod>() : Switches.OffDependencies(mods, mod);
-            string detail = offDeps.Count > 0 ? "needs " + Names(offDeps)
-                : mod.Pending ? (mod.WantOff ? "off" : "on") + (mod.Unsaved && mod.SwitchesLive ? " once applied" : " after restart")
-                : mod.RunningOff ? "off"
-                : !mod.Loaded ? Switches.NotLoadedReason(mods, mod)
-                : count == 0 ? "no settings" : count == 1 ? "1 setting" : $"{count} settings";
-            w.SetText($"{mod.Name}   v{mod.Version}   ({detail})");
-            SetLabelColor(w, offDeps.Count > 0 ? WarningColor : mod.Pending ? HeaderColor : count > 0 && !mod.RunningOff ? normalColor : DisabledColor);
-            UISprite box = w.transform.Find("Switch")?.GetComponent<UISprite>();
-            if (box != null)
-                box.spriteName = mod.WantOff ? CheckOff : CheckOn;
-        }
-        // Labels shrink to fit one line; give every row the size the longest one needed, down to MinRowFontSize
-        // (a longer label keeps shrinking on its own).
-        List<UILabel> labels = modWidgets.Values.Where(w => w != null).Select(w => w.transform.Find("Label").GetComponent<UILabel>()).ToList();
-        foreach (UILabel l in labels)
-            l.fontSize = baseFontSize;
-        int size = Math.Max(MinRowFontSize, labels.Select(l => { _ = l.printedSize; return l.finalFontSize; }).DefaultIfEmpty(baseFontSize).Min());
-        foreach (UILabel l in labels)
-            l.fontSize = size;
-
-        int pending = modWidgets.Keys.Count(m => m.Pending), unsaved = modWidgets.Keys.Count(m => m.Unsaved);
-        applyButton?.SetDisabled(pending == 0 && unsaved == 0);
-        if (statusLabel == null)
-            return;
-        (statusLabel.text, statusLabel.color) =
-            !Switches.PatcherInstalled ? ("Switches need ModSwitch in BepInEx/patchers", WarningColor)
-            : unsaved > 0 ? ($"{Changes(unsaved)} not saved yet: press Apply", HeaderColor)
-            : pending > 0 ? ($"Restart the game to apply {Changes(pending)}", HeaderColor)
-            : ("Tick mods on or off, then press Apply", DisabledColor);
-    }
-
-    private static string Changes(int n) => n == 1 ? "1 change" : $"{n} changes";
-
-    /// <summary>The page's Apply button: saves the ticks to the switch file (for the next launch), switches mods that
-    /// have runtime hooks right away, and says which changes wait for a restart.</summary>
-    internal static void OnApplyClicked()
-    {
-        if (modWidgets.Keys.Any(m => m.Unsaved))
-            Switches.Save(mods);
-        List<Switches.Mod> failed = Switches.SwitchLive(mods);
-        RefreshMods();
-        List<Switches.Mod> waiting = modWidgets.Keys.Where(m => m.Pending).OrderBy(m => m.Name).ToList();
-        if (waiting.Count == 0)
-            return; // everything switched live (or the changes were undone)
-        string direction = waiting.All(m => m.WantOff) ? "off" : waiting.All(m => !m.WantOff) ? "on" : "on or off";
-        string text = $"{Names(waiting)} will turn {direction} when you restart the game.";
-        if (failed.Count > 0)
-            text += $"\n{Names(failed)} couldn't switch while the game runs (see the BepInEx log).";
-        if (!Switches.PatcherInstalled)
-            text = "Saved, but the ModSwitch patcher isn't installed in BepInEx/patchers, so nothing changes until it is.";
-        Dialog.Tell(text);
-    }
-
-    private static void OnSwitchClicked(Switches.Mod mod)
-    {
-        if (mod.WantOff)
-        {
-            List<Switches.Mod> deps = Switches.OffDependencies(mods, mod);
-            if (deps.Count > 0)
-            {
-                Dialog.Ask($"{mod.Name} needs {Names(deps)}, which {(deps.Count == 1 ? "is" : "are")} off.\nTurn {(deps.Count == 1 ? "it" : "them")} on too?",
-                           yes: () => Switch(deps.Concat(new[] { mod }), true), no: () => Switch(new[] { mod }, true));
-                return;
-            }
-        }
-        else
-        {
-            List<Switches.Mod> dependents = Switches.Dependents(mods, mod);
-            if (dependents.Count > 0)
-            {
-                Dialog.Ask($"{Names(dependents)} need{(dependents.Count == 1 ? "s" : "")} {mod.Name} and won't load without it.\nTurn {mod.Name} off anyway?",
-                           yes: () => Switch(new[] { mod }, false));
-                return;
-            }
-        }
-        Switch(new[] { mod }, mod.WantOff);
-    }
-
-    private static void Switch(IEnumerable<Switches.Mod> list, bool on)
-    {
-        foreach (Switches.Mod m in list)
-            Switches.Stage(mods, m, on);
-        if (modsMenu != null && modsMenu.gameObject.activeInHierarchy)
-            RefreshMods();
-    }
-
-    private static string Names(IEnumerable<Switches.Mod> list) => string.Join(", ", list.Select(m => m.Name).ToArray());
 
     // ------------------------------------------------------------------ the settings modal
 
@@ -268,7 +99,7 @@ internal static class Rows
 
     /// <summary>The scrollbar arrows move the bar by a fixed fraction (_ScrollDelta, 10% by default);
     /// make one click scroll exactly one row.</summary>
-    private static void SetArrowStep(KAUIMenu m)
+    internal static void SetArrowStep(KAUIMenu m)
     {
         float view = m.GetComponent<UIPanel>().baseClipRegion.w;
         float cell = m.GetComponentInChildren<KAUIMenuGrid>(true).cellHeight;
@@ -276,7 +107,7 @@ internal static class Rows
         m._ScrollDelta = content > view ? Mathf.Clamp01(cell / (content - view)) : 1f;
     }
 
-    private static IEnumerable<ConfigEntryBase> EditableEntries(PluginInfo info)
+    internal static IEnumerable<ConfigEntryBase> EditableEntries(PluginInfo info)
     {
         ConfigFile config = info.Instance?.Config;
         return config == null ? Enumerable.Empty<ConfigEntryBase>() : config.Keys.Select(k => config[k]).Where(IsEditable);
@@ -302,7 +133,7 @@ internal static class Rows
 
     // ------------------------------------------------------------------ row widgets
 
-    private static KAWidget AddButton(UiSettingsMenu m, KAWidget template, string name, string text)
+    internal static KAWidget AddButton(UiSettingsMenu m, KAWidget template, string name, string text)
     {
         KAWidget w = m.DuplicateWidget(template, UIAnchor.Side.Center);
         w.name = name;
@@ -573,15 +404,7 @@ internal static class Rows
         SetLabelColor(w, HeaderColor);
     }
 
-    private static void Disable(KAWidget w)
-    {
-        BoxCollider col = w.GetComponent<BoxCollider>();
-        if (col != null)
-            col.enabled = false;
-        SetLabelColor(w, DisabledColor);
-    }
-
-    private static void SetLabelColor(KAWidget w, Color color)
+    internal static void SetLabelColor(KAWidget w, Color color)
     {
         UILabel label = w.transform.Find("Label")?.GetComponent<UILabel>();
         if (label != null)
@@ -630,8 +453,8 @@ internal static class Rows
     {
         if (inWidget == null)
             return;
-        if (__instance == modsMenu && modRows.TryGetValue(inWidget, out PluginInfo plugin))
-            ModsTab.Guard(() => ModsTab.OpenModal(inWidget.GetComponentInParent<UiOptions>(), plugin));
+        if (__instance == ModCards.Menu)
+            ModsTab.Guard(() => ModCards.OnClick(inWidget));
         else if (__instance == settingsMenu && settingRows.TryGetValue(inWidget, out ConfigEntryBase entry))
             ModsTab.Guard(() => OnSettingClicked(inWidget, entry));
     }

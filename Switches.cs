@@ -20,21 +20,18 @@ internal static class Switches
 {
     internal sealed class Mod
     {
-        public string Guid, Name, Version, File;
+        public string Guid, Name, Version, File, Description;
         public PluginInfo Info;                 // set when the Chainloader loaded it
         public List<string> HardDependencies;
         public bool IsOff;                      // its file is *.dll.disabled this session
         public bool LiveOff;                    // loaded, but switched off with its runtime hook
-        public bool SavedOff;                   // what the switch file says for the next launch
-        public bool WantOff;                    // the checkbox (staged until Apply saves it)
+        public bool WantOff;                    // the checkbox: what the switch file says for the next launch
         public bool Loaded => Info?.Instance != null;
         public bool Running => Loaded && !LiveOff;
         public bool RunningOff => IsOff || LiveOff;
-        public bool Pending => WantOff != RunningOff; // differs from what's running
-        public bool Unsaved => WantOff != SavedOff;
+        public bool Pending => WantOff != RunningOff; // differs from what's running: waits for a restart
         /// <summary>Has both runtime hooks; turning it back on also needs it to have been switched off live.</summary>
         public bool CanSwitchLive => Loaded && Hook(Info.Instance, DisableHookName) != null && Hook(Info.Instance, EnableHookName) != null;
-        /// <summary>Whether Apply would switch it right away (ignoring dependencies).</summary>
         public bool SwitchesLive => CanSwitchLive && (WantOff || LiveOff);
         public string Key => SwitchState.EnabledName(Path.GetFullPath(File)); // the patcher switches per file
     }
@@ -77,7 +74,7 @@ internal static class Switches
                     continue; // e.g. a stale copy next to the loaded one
                 mods.Add(new Mod
                 {
-                    Guid = meta.Guid, Name = meta.Name, Version = meta.Version, File = file,
+                    Guid = meta.Guid, Name = meta.Name, Version = meta.Version, File = file, Description = meta.Description,
                     HardDependencies = meta.HardDependencies, IsOff = SwitchState.IsDisabledFile(file),
                 });
             }
@@ -93,17 +90,16 @@ internal static class Switches
             ModsTab.Log.LogWarning($"Ignoring {SwitchState.FileName} (it will be rewritten on the next switch): {e.Message}");
         }
         foreach (Mod m in mods)
-            m.SavedOff = off == null ? m.IsOff : off.Contains(m.Guid) && !SwitchState.Protected.Contains(m.Guid);
+        {
+            m.WantOff = off == null ? m.IsOff : off.Contains(m.Guid) && !SwitchState.Protected.Contains(m.Guid);
+            m.LiveOff = m.Loaded && liveOff.Contains(m.Guid);
+            m.Description = Describe(m);
+        }
         // One file can hold several plugins; the patcher turns the file off if any of them is.
         foreach (var file in mods.GroupBy(m => m.Key, StringComparer.OrdinalIgnoreCase))
-            if (file.Any(m => m.SavedOff))
+            if (file.Any(m => m.WantOff))
                 foreach (Mod m in file)
-                    m.SavedOff = true;
-        foreach (Mod m in mods)
-        {
-            m.LiveOff = m.Loaded && liveOff.Contains(m.Guid);
-            m.WantOff = m.SavedOff;
-        }
+                    m.WantOff = true;
         return mods;
     }
 
@@ -126,22 +122,52 @@ internal static class Switches
         return plugins;
     }
 
-    /// <summary>Ticks or unticks a mod (and any plugin sharing its file); nothing is saved until <see cref="Save"/>.</summary>
-    public static void Stage(List<Mod> mods, Mod mod, bool on)
+    /// <summary>Turns mods on or off: saves the switch file (ModSwitch applies it at the next launch) and switches the
+    /// ones with runtime hooks right away. Plugins sharing a file switch together. Returns the mods whose hook threw.</summary>
+    public static List<Mod> Set(List<Mod> mods, IEnumerable<Mod> changed, bool on)
     {
-        foreach (Mod m in mods.Where(m => string.Equals(m.Key, mod.Key, StringComparison.OrdinalIgnoreCase)))
-            m.WantOff = !on;
-    }
-
-    /// <summary>Writes the ticked state to the switch file, for ModSwitch to apply at the next launch.</summary>
-    public static void Save(List<Mod> mods)
-    {
+        foreach (Mod mod in changed.ToList())
+            foreach (Mod m in mods.Where(m => string.Equals(m.Key, mod.Key, StringComparison.OrdinalIgnoreCase)))
+                m.WantOff = !on;
         SwitchState.Save(mods.Where(m => m.WantOff).Select(m => new SwitchState.Entry
         {
             Guid = m.Guid, Name = m.Name, Path = SwitchState.RelativePath(m.File),
         }));
-        foreach (Mod m in mods)
-            m.SavedOff = m.WantOff;
+        return SwitchLive(mods);
+    }
+
+    // ------------------------------------------------------------------ descriptions
+
+    // For popular mods that don't describe themselves (BepInEx has no description field).
+    private static readonly Dictionary<string, string> KnownDescriptions = new()
+    {
+        ["com.aidanamite.ConfigTweaks"] = "Helper for other mods: reloads their settings when a config file changes",
+        ["com.aidanamite.FirstPerson"] = "First-person camera on foot and while flying",
+        ["com.bepis.bepinex.configurationmanager"] = "Press F1 for a window with every mod's settings",
+        ["com.sinai.unityexplorer"] = "Press F7 to inspect and edit the running game",
+    };
+
+    /// <summary>The mod's own description (a Thunderstore manifest.json next to it, or its [AssemblyDescription]),
+    /// else one of <see cref="KnownDescriptions"/>, else null.</summary>
+    private static string Describe(Mod m)
+    {
+        try
+        {
+            string manifest = Path.Combine(Path.GetDirectoryName(m.File) ?? "", "manifest.json");
+            if (File.Exists(manifest) && SwitchState.ParseJson(File.ReadAllText(manifest)) is Dictionary<string, object> o &&
+                o.TryGetValue("description", out object d) && d is string text && text.Trim().Length > 0)
+                return text.Trim();
+        }
+        catch (Exception e)
+        {
+            ModsTab.Log.LogDebug($"{m.Name}: unreadable manifest.json: {e.Message}");
+        }
+        string own = m.Loaded
+            ? (Attribute.GetCustomAttribute(m.Info.Instance.GetType().Assembly, typeof(AssemblyDescriptionAttribute)) as AssemblyDescriptionAttribute)?.Description
+            : m.Description;
+        if (!string.IsNullOrEmpty(own?.Trim()))
+            return own.Trim();
+        return KnownDescriptions.TryGetValue(m.Guid, out string known) ? known : null;
     }
 
     private static MethodInfo Hook(BaseUnityPlugin plugin, string name)

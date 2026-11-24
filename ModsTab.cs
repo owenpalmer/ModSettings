@@ -20,8 +20,8 @@ internal static class ModsTab
     private const string TabName = "TglTabMods";
     private const string PageName = "TabPageMods";
     private const string ModalName = "PfUiModSettingsPopUp";
-    private const string ApplyName = "BtnModsApply", StatusName = "TxtModsStatus";
-    private const float BarHeight = 80; // under the Mods list: status line + Apply
+    private const string StatusName = "TxtModsStatus";
+    private const float BarHeight = 50; // under the Mods list: the status line ("Restart required: ...")
     internal static readonly ManualLogSource Log = BepInEx.Logging.Logger.CreateLogSource("ModSettings");
 
     /// <summary>(Re)installs patches and rebuilds the UI in any open Settings window. Safe to call repeatedly (hot reload).</summary>
@@ -60,8 +60,6 @@ internal static class ModsTab
     {
         if (inWidget != null && inWidget.name == TabName)
             Guard(() => ShowPage(__instance));
-        else if (inWidget != null && inWidget.name == ApplyName)
-            Guard(Rows.OnApplyClicked);
     }
 
     private static void TogglePostfix(UiOptions __instance)
@@ -98,46 +96,22 @@ internal static class ModsTab
         foreach (KAToggleButton t in tabs.GetComponentsInChildren<KAToggleButton>(true))
             Traverse.Create(t).Field("mToggleButtons").SetValue(null);
 
-        // Page: the list of mods in the Gameplay page menu's spot, with a bar under it for the status and Apply.
+        // Page: the mod cards in the Gameplay page menu's spot, with a status line under them.
         Transform gameplay = center.Find("TabPageGameplay");
         var page = new GameObject(PageName) { layer = gameplay.gameObject.layer };
         page.transform.SetParent(center, false);
         page.SetActive(false);
         Vector3 area = gameplay.Find("UiSettingMenu").localPosition;
         var size = new Vector2(600, 434);
-        Lists.Create(center, page.transform, "UiModsMenu", area + new Vector3(0, BarHeight / 2, 0), size - new Vector2(0, BarHeight), 51);
-        BuildApplyBar(center, page.transform, new Vector2(area.x - size.x / 2, area.x + size.x / 2), area.y - size.y / 2 + BarHeight / 2);
+        Lists.Create(center, page.transform, "UiModsMenu", area + new Vector3(0, BarHeight / 2, 0), size - new Vector2(0, BarHeight), 51, ModCards.CellHeight);
+        BuildStatusLine(center, page.transform, new Vector2(area.x - size.x / 2, area.x + size.x / 2), area.y - size.y / 2 + BarHeight / 2);
 
         BuildModal(ui, center);
     }
 
-    /// <summary>[status line ........ (Apply)] under the Mods list; Apply is a copy of the Audio/Visual page's (the
-    /// Graphics settings') button. Its KAWidget finds its KAUI on Start, so clicks arrive at UiOptions.OnClick.</summary>
-    private static void BuildApplyBar(Transform center, Transform page, Vector2 xRange, float y)
+    /// <summary>The line under the Mods list that says which changes wait for a restart.</summary>
+    private static void BuildStatusLine(Transform center, Transform page, Vector2 xRange, float y)
     {
-        float statusRight = xRange.y;
-        Transform template = center.Find("TabPageAudioVisual/PfUiGraphicSettings/BtnApply");
-        if (template != null)
-        {
-            GameObject apply = Lists.InstantiateInactive(template.gameObject, page);
-            apply.name = ApplyName;
-            // The original may be wearing its disabled tint. Enabling restores UIWidget.pOrgColorTint, which isn't
-            // serialized, so the copy would keep the grey as its "real" colour; carry the real colours over.
-            UIWidget[] from = template.GetComponentsInChildren<UIWidget>(true), to = apply.GetComponentsInChildren<UIWidget>(true);
-            for (int i = 0; i < from.Length && i < to.Length; i++)
-            {
-                Color c = from[i].pOrgColorTint.a > 0 ? from[i].pOrgColorTint : from[i].color;
-                to[i].color = c;
-                to[i].pOrgColorTint = c;
-            }
-            float halfWidth = apply.GetComponent<BoxCollider>().size.x / 2;
-            apply.transform.localPosition = new Vector3(xRange.y - 14 - halfWidth, y, 0);
-            apply.SetActive(true);
-            statusRight = xRange.y - 14 - 2 * halfWidth - 16;
-        }
-        else
-            Log.LogWarning("Apply button template not found; mod switches can't be saved.");
-
         GameObject status = Object.Instantiate(center.Find("TabPageGameplay/BtnSettingsTemplate/Label").gameObject, page);
         status.name = StatusName;
         status.SetActive(true);
@@ -147,8 +121,8 @@ internal static class ModsTab
         label.alignment = NGUIText.Alignment.Left;
         label.overflowMethod = UILabel.Overflow.ShrinkContent;
         label.fontSize = 22;
-        label.width = (int)(statusRight - xRange.x - 20);
-        label.height = 60;
+        label.width = (int)(xRange.y - xRange.x - 40);
+        label.height = 40;
         label.depth = 10;
         label.text = "";
         status.transform.localPosition = new Vector3(xRange.x + 20, y, 0);
@@ -182,8 +156,7 @@ internal static class ModsTab
         ui.TabPageAccount.SetActive(false);
         page.gameObject.SetActive(true);
         center.Find("Tabs/" + TabName)?.GetComponent<KAToggleButton>()?.SetChecked(true);
-        Rows.PopulateMods(page.GetComponentInChildren<UiSettingsMenu>(true), center.Find("TabPageGameplay"),
-                          page.Find(ApplyName)?.GetComponent<KAWidget>(), page.Find(StatusName)?.GetComponent<UILabel>());
+        ModCards.Populate(page.GetComponentInChildren<UiSettingsMenu>(true), center, page.Find(StatusName)?.GetComponent<UILabel>());
     }
 
     internal static void OpenModal(UiOptions ui, PluginInfo plugin)

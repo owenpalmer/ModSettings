@@ -20,7 +20,9 @@ internal static class Lists
     /// <param name="center">The Settings window's Anchor-Center (templates live under it).</param>
     /// <param name="size">Visible list area (clip region) in UI units.</param>
     /// <param name="panelDepth">Must sort above whatever window the list sits in.</param>
-    public static UiSettingsMenu Create(Transform center, Transform parent, string name, Vector3 localPosition, Vector2 size, int panelDepth)
+    /// <param name="cellHeight">Row pitch (row height + <see cref="RowGap"/>); 0 keeps the Gameplay menu's 90.</param>
+    public static UiSettingsMenu Create(Transform center, Transform parent, string name, Vector3 localPosition, Vector2 size, int panelDepth,
+                                        float cellHeight = 0)
     {
         Transform template = center.Find("TabPageGameplay/UiSettingMenu");
         GameObject root = InstantiateInactive(template.gameObject, parent);
@@ -42,6 +44,8 @@ internal static class Lists
             Object.DestroyImmediate(c.gameObject); // copied buttons; nothing has started yet
         grid.maxPerLine = 1;
         grid.cellWidth = size.x;
+        if (cellHeight > 0)
+            grid.cellHeight = cellHeight;
         grid.transform.localPosition = new Vector3(-ScrollBarRoom / 2, size.y / 2 - (grid.cellHeight - RowGap) / 2 - 10, 0);
 
         var scroll = list.GetComponent<KAUIDraggablePanel>();
@@ -54,6 +58,19 @@ internal static class Lists
 
     /// <summary>Width rows should be so they fit beside the scrollbar.</summary>
     public static int RowWidth(UiSettingsMenu menu) => (int)(menu.GetComponent<UIPanel>().baseClipRegion.z - ScrollBarRoom - 20);
+
+    /// <summary>A copied widget may be wearing its disabled tint (grey). Enabling restores UIWidget.pOrgColorTint, which
+    /// isn't serialized, so the copy would keep the grey as its "real" colour; carry the template's real colours over.</summary>
+    public static void CopyRealColors(Transform template, Transform copy)
+    {
+        UIWidget[] from = template.GetComponentsInChildren<UIWidget>(true), to = copy.GetComponentsInChildren<UIWidget>(true);
+        for (int i = 0; i < from.Length && i < to.Length; i++)
+        {
+            Color c = from[i].pOrgColorTint.a > 0 ? from[i].pOrgColorTint : from[i].color;
+            to[i].color = c;
+            to[i].pOrgColorTint = c;
+        }
+    }
 
     /// <summary>Instantiates under an inactive holder so none of the copy's scripts Awake/Start until we're done editing it.</summary>
     public static GameObject InstantiateInactive(GameObject template, Transform parent)

@@ -3,6 +3,7 @@
     <AssemblyName>ModSettings</AssemblyName>
     <RootNamespace>SoDMods.ModSettings</RootNamespace>
     <Version>0.1.0</Version>
+    <Description>The Mods tab in the game&apos;s Settings window</Description>
   </PropertyGroup>
   <ItemGroup>
     <Compile Remove="prototype/**" />
