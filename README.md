@@ -1,0 +1,135 @@
+# ModSettings
+
+Adds a **Mods** tab to School of Dragons' Settings window, built entirely from copies of the game's own UI: a card
+per BepInEx plugin with an on/off switch, and a settings popup for each mod. BepInEx 5 plugin for the SoDOff client.
+
+This repo holds two projects:
+- `ModSettings.csproj` (repo root): the plugin, installed to `BepInEx/plugins/ModSettings/`.
+- `ModSwitch/`: a BepInEx preloader patcher, installed to `BepInEx/patchers/ModSwitch/`, that applies the on/off
+  switches at the next launch. It shares `ModSwitch/SwitchState.cs` with the plugin.
+
+## The Mods tab
+
+- **Mods page** (built on the tab's first click, not on every window open): one card per BepInEx plugin, framed
+  like the Audio/Visual page's panels: `[on/off] [Name  vX  status / description] ..... (Configure)`, text kept
+  inside the frame (it shrinks to fit). Configure (a copy of the Graphics "Default" button) opens the settings
+  popup; it's faded unless the mod is on and running, and absent when the mod has nothing editable here.
+  Descriptions: a Thunderstore `manifest.json` next to the DLL, else the DLL's `[AssemblyDescription]`, else a
+  built-in line for popular mods (`Switches.KnownDescriptions`), else the settings count.
+- **Settings popup**: a copy of the Hotkeys popup with the mod's settings in a scrolling list. Headers per config
+  section; single-section mods are split into Settings / Keybinds.
+- **Controls by type**: bool -> toggle button; KeyCode / KeyboardShortcut -> click, then press a key (Esc cancels);
+  float, or int with a range -> the Music slider + a typed override box (digits only; may exceed the slider range,
+  only the entry's AcceptableValueRange applies); enum -> the Graphics-style dropdown; unbounded int -> click
+  stepper (left half -, right half +). Strings, dictionaries etc. are left to ConfigurationManager (F1).
+  Slider/dropdown rows have no button background (like the Audio/Visual page); toggle and key rows keep it.
+- **Scrolling**: wheel (camera zoom blocked meanwhile), drag anywhere, touch, native scrollbar whose arrows step one
+  row.
+- **InputGuard**: while a value box has focus or a key capture runs, game actions and other mods' hotkeys are
+  suppressed.
+- **On/off switches**: the checkbox on each card takes effect at once: it's saved to the switch file, which
+  ModSwitch applies at the next launch, and mods that implement the runtime hooks (below) switch right away. The
+  line under the list says "Restart required: X turns off" while anything waits for a restart (no automatic
+  restart: the dev client crashes on its way out and a relaunch took ~30 s with no window). Cards show "off/on
+  after restart" in gold, "needs X" in orange when a dependency is off, "off" / "not loaded, needs X" in grey.
+  Unticking a plugin another one needs, or ticking one whose dependency is off, asks first (game dialog).
+  ModSettings itself is never listed.
+
+Files: `ModsTab.cs` (window integration, patches, popup), `Lists.cs` (scrolling list builder), `ModCards.cs` (the
+Mods page), `Rows.cs` (setting rows, clicks, key capture), `Switches.cs` (plugin scan, switch file, dependencies),
+`Dialog.cs` (Yes/No game dialog), `InputGuard.cs`. `PROTOTYPE.md` records how each piece was found live and every
+gotcha (cached radio groups, offset colliders, hidden templates, NGUI wheel scale...).
+
+## Runtime switch hooks (for mod authors)
+A plugin can be turned on/off from the Mods tab without a restart if its `BaseUnityPlugin` class has both of these
+(any visibility, no parameters, returning void; found by name, so no reference to ModSettings is needed):
+
+```csharp
+private void OnModDisable() { harmony.UnpatchSelf(); enabled = false; /* + undo whatever else the mod changed */ }
+private void OnModEnable()  { enabled = true; harmony.PatchAll();     /* + redo it */ }
+```
+
+- Contract: after `OnModDisable` the game should behave as if the mod weren't loaded (patches removed, Update and
+  coroutines stopped, threads/listeners closed, game state it changed restored); `OnModEnable` reverses that. They
+  are only called while the plugin is loaded, and `OnModEnable` only after `OnModDisable` in the same session.
+- Order follows hard dependencies: a mod is switched off only once nothing running needs it, and on only once
+  everything it needs runs. If a hook throws, it's logged and that switch waits for the next launch.
+- The switch file is written either way, so the choice persists: ModSwitch renames the DLL at the next launch.
+- Without both hooks, a switch always waits for the next launch. A plugin that's off at launch isn't loaded, so
+  turning it on always needs a restart.
+- Implemented by GameHotkeys, FastWindows and SodDev.
+
+## ModSwitch (preloader patcher)
+Applies the Mods tab's on/off switches. BepInEx 5 can't unload a plugin and Wine locks a loaded DLL, so a switch
+only takes effect at launch: ModSwitch's `Initialize()` runs before the Chainloader scans `BepInEx/plugins`. It
+renames `Foo.dll` -> `Foo.dll.disabled` (the Chainloader only loads `*.dll`) for the plugins listed in
+`BepInEx/config/sodmods.modswitch.json`, and back for every other plugin file. Results go to `LogOutput.log` under
+`[ModSwitch]`.
+
+- The switch file lists GUIDs (plus name and relative path, for humans); a hand-written entry can be just the GUID
+  string. No file = nothing is managed (manual renames are left alone); with a file, it's the truth for every
+  plugin DLL. Delete it to stop managing.
+- Works per file, matched by the `[BepInPlugin]` GUIDs read with Cecil (a file holding several plugins is off if
+  any of them is). Libraries/native DLLs are never touched, nor `sodmods.modsettings`.
+- Never destroys files: if both `Foo.dll` and `Foo.dll.disabled` exist it warns and leaves them; any error leaves
+  that file (or, for a bad switch file, everything) as it is.
+- `ModSwitch/SwitchState.cs` (file format + metadata reader) is compiled into both projects. It must not touch
+  UnityEngine or `Chainloader`: loading either from the preloader would load `UnityEngine.CoreModule` before BepInEx
+  patches it.
+
+## Working on it live
+
+No restarts needed while iterating (tools: the SodDev repo's `sod`):
+
+1. `sod restart mods-tab` (or play normally and open Settings > Mods).
+2. Edit `*.cs`, then `sod reload ModSettings`: builds and hot-swaps the DLL into the running game;
+   `HotReload.Run()` -> `ModsTab.Install()` unpatches the previous version, tears down its UI and rebuilds it.
+3. Inspect with `sod tree <path>`, `sod eval '...'`, `sod shot`. To open a mod's popup from the shell:
+   `AppDomain.CurrentDomain.GetAssemblies().Last(a => a.GetName().Name == "ModSettings")` -> type
+   `SoDMods.ModSettings.ModsTab` -> non-public static `OpenModal(UiOptions, PluginInfo)`.
+4. To keep the change: `sod restart` deploys every changed plugin and brings the game back to the last scenario.
+   ModSwitch changes always need it (the preloader can't be hot-swapped).
+
+The Settings window is destroyed on close and recreated on open (FastWindows keeps it instead); everything is
+built per window from a `UiOptions.Initialize` postfix. Templates come from the open window
+(`Anchor-Center/TabPageGameplay`, `TabPageAudioVisual/...`).
+
+## Build and install
+Builds inside the SoDOff workspace (`/mnt/shared/SoDOff`): `Directory.Build.props` references the game, Unity and
+BepInEx assemblies there. Install with `sod restart` (deploys every changed plugin and relaunches the dev client),
+or `/mnt/shared/SoDOff/client-mods/SodDev/deploy.sh ModSettings ModSwitch` while the game is closed.
+
+## Roadmap
+
+### Hotkey conflict warnings
+- **Collect bindings** from every plugin's config: all `KeyCode` and `KeyboardShortcut` entries, via
+  `Chainloader.PluginInfos[*].Instance.Config`. Add the game's own keys: GameHotkeys' `[Hotkeys]` entries already
+  mirror the Hotkeys screen. Without GameHotkeys, read the KAInput registry: `KAInput.pInstance` private
+  `mRegInputs` -> `GameInput.pModifiers` keyboard `InputInfo._KeyCode` / `_KeyName` (see GameHotkeys'
+  `Hotkeys.cs` for parsing key names like "left shift").
+- **A conflict** is the same `KeyCode` (for shortcuts: same main key + modifiers) bound in two or more places. Many
+  game keys are context-dependent (E = Glide only while airborne), so show it as a warning, not an error. Known
+  case: **E** = game Glide (`Soar`) + FirstPerson `GeneralInteract` (+ HotkeyExpansion's flight suit if installed).
+- **UI**: in the popup, tint a conflicting key row's value (UILabel color, orange) and append the other owners,
+  e.g. "E  (also: Glide, game)". Avoid unusual glyphs; the game font may not have them. On the card, append
+  "(N key conflicts)". Recompute when any key entry changes: subscribe to each plugin's `ConfigFile.SettingChanged`.
+- Optional: a "Controls" overview listing every binding grouped by key. This is the step toward replacing the
+  static Hotkeys picture, whose labels still show the default keys.
+
+### Setting descriptions and reset to default
+- **Descriptions** come from `ConfigEntryBase.Description.Description`. Options, best first: (a) a description
+  strip at the bottom of the popup showing the hovered row's description (poll `UICamera.hoveredObject` in a small
+  Update, or patch hover on our rows); (b) a second, smaller line under each row's label (needs taller rows: grid
+  `cellHeight`); (c) game tooltips. `KAWidget._TooltipInfo` is keyed on string-table IDs (`_Text._ID != 0`), so (c)
+  likely needs custom work.
+- **Reset to default**: a small per-row reset button, shown only when the value != `DefaultValue`, that sets
+  `entry.BoxedValue = entry.DefaultValue`. Plus "Reset all" in the popup header.
+- **Prerequisite refactor**: rows are built with closures and can't refresh themselves. Introduce small row classes
+  (Toggle/Key/Slider/Dropdown/Stepper) with a `Refresh()`, and subscribe to `ConfigFile.SettingChanged` so rows also
+  update when a value changes elsewhere (F1 ConfigurationManager, GameHotkeys, or the mod itself).
+
+### Known gaps
+- Strings, dictionaries and other complex types are only editable in F1. Unbounded ints use the click stepper.
+- A dropdown opened near the bottom of the list can extend past the popup's frame. Open upward when there's no room
+  below.
+- The game's Hotkeys picture still shows default keys after a remap (see the hotkey conflicts item).
