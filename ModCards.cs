@@ -31,7 +31,6 @@ internal static class ModCards
     private static readonly Dictionary<Switches.Mod, KAWidget> cards = new();
     private static readonly Dictionary<KAWidget, Switches.Mod> configureButtons = new();
     private static UILabel status;
-    private static string liveNote; // e.g. "Game Hotkeys turned off, no restart needed" (mods with runtime hooks)
     private static Color textColor = Color.white;
 
     public static void Populate(UiSettingsMenu m, Transform center, UILabel statusLabel)
@@ -39,7 +38,6 @@ internal static class ModCards
         m.ClearItems();
         cards.Clear();
         configureButtons.Clear();
-        liveNote = null;
         Menu = m;
         status = statusLabel;
         Transform gameplay = center.Find("TabPageGameplay");
@@ -224,20 +222,16 @@ internal static class ModCards
         if (status == null)
             return;
         List<Switches.Mod> waiting = cards.Keys.Where(m => m.Pending).OrderBy(m => m.Name).ToList();
-        string live = liveNote != null ? liveNote + ". " : "";
         if (waiting.Count == 0)
-        {
-            status.text = liveNote ?? "";
-            status.color = textColor;
-        }
+            status.text = ""; // only ever say something when a restart is needed
         else if (!Switches.PatcherInstalled)
         {
-            status.text = live + "Other changes need the ModSwitch patcher in BepInEx/patchers";
+            status.text = "These changes need the ModSwitch patcher in BepInEx/patchers";
             status.color = WarningColor;
         }
         else
         {
-            status.text = live + "Restart required: " + string.Join(", ", waiting.Select(m => $"{m.Name} turns {(m.WantOff ? "off" : "on")}").ToArray());
+            status.text = "Restart required: " + string.Join(", ", waiting.Select(m => $"{m.Name} turns {(m.WantOff ? "off" : "on")}").ToArray());
             status.color = Rows.HeaderColor;
         }
     }
@@ -278,11 +272,7 @@ internal static class ModCards
 
     private static void Switch(IEnumerable<Switches.Mod> list, bool on)
     {
-        Dictionary<Switches.Mod, bool> before = mods.ToDictionary(m => m, m => m.LiveOff);
         Switches.Set(mods, list, on); // a failed hook is logged and simply stays pending
-        // Say so when a mod switched without a restart, or the click looks like it did nothing.
-        string[] switched = mods.Where(m => m.LiveOff != before[m]).Select(m => $"{m.Name} turned {(m.LiveOff ? "off" : "on")}").ToArray();
-        liveNote = switched.Length > 0 ? string.Join(", ", switched) + ", no restart needed" : null;
         if (Menu != null && Menu.gameObject.activeInHierarchy)
             Refresh();
     }
