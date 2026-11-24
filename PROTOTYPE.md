@@ -85,3 +85,22 @@ register on rows. Fixes (now in `Lists.cs`):
   list (separate KAUI).
 - Clones are made under an inactive holder (`Lists.InstantiateInactive`) so no script Awakes/Starts before we
   strip parts. Template rows' tooltips ("Turn On") are cleared.
+
+## Step 7 — native controls per type (works)
+- **Numbers**: row = [name][`TabPageAudioVisual/PfUiAudioSettings/MusicGroup/Slider` copy][value box]. The
+  slider track's pivot is Left; the template has a fixed `numberOfSteps` (reset to 0 for floats). NGUI fires
+  `onChange` on the slider's first frame, so only write back when the slider moved away from the value's
+  position (else typed values past the slider's end get clamped on every visit). Unbounded float range =
+  0..NiceCeiling(4 x default), stable between visits.
+- **Value box**: copy of the mobile chat `KAEditBox` (no chat handlers attached). Gotchas: its BoxCollider
+  center is offset (-105) -> clicks missed it; its background is at depth -3 (under the row); restyled with
+  the Graphics field sprite (`GraphicsGroupTemplate/TxtSetting/Background`); `KAEditBox` installs an
+  `onValidate` that accepts anything, which makes NGUI skip built-in validation -> replace with ours.
+- **Enums**: copy of `GraphicsGroupTemplate` (UiGraphicSettingItem; `Init()` gives close-on-Cancel/click-away).
+  Gotchas: the template widget is hidden (SetVisibility(true) on the copy); `KeyCode` is an enum too (exclude);
+  the dropdown's `_Template` points at the 120 px `OptionTemplate` outside the copy -> per-row widened copy;
+  panels raised above our list; the new list/options show themselves in Start, so close it 2 frames later.
+- **Input guard** (`InputGuard.cs`): while a value box has focus or a key capture runs, KAInput actions and
+  `UnityEngine.Input` key/button reads return false (our own reads bypass; typing keeps editing/modifier keys).
+  Capture holds the guard until the captured key is released.
+- Slider/dropdown rows drop the button background (like the Audio/Visual page); toggles and key rows keep it.

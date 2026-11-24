@@ -79,6 +79,8 @@ internal static class Rows
         Transform sliderTemplate = center.Find("TabPageAudioVisual/PfUiAudioSettings/MusicGroup/Slider");
         // The Graphics dropdowns' value field: an inset box we reuse for typed values.
         UISprite fieldStyle = center.Find("TabPageAudioVisual/PfUiGraphicSettings/GraphicsGroupTemplate/TxtSetting/Background")?.GetComponent<UISprite>();
+        Transform dropdownTemplate = center.Find("TabPageAudioVisual/PfUiGraphicSettings/GraphicsGroupTemplate");
+        Transform optionTemplate = center.Find("TabPageAudioVisual/PfUiGraphicSettings/OptionTemplate");
         m.ClearItems();
         settingRows.Clear();
         settingsMenu = m;
@@ -102,6 +104,11 @@ internal static class Rows
                 if (sliderTemplate != null && SliderRange(entry) is { } range)
                 {
                     AddSliderRow(m, button, sliderTemplate, fieldStyle, name, entry, range);
+                    continue;
+                }
+                if (entry.SettingType.IsEnum && !IsKey(entry.SettingType) && dropdownTemplate != null && optionTemplate != null) // KeyCode is an enum too
+                {
+                    AddDropdownRow(m, button, dropdownTemplate, optionTemplate, name, entry);
                     continue;
                 }
                 KAWidget w = AddButton(m, entry.SettingType == typeof(bool) ? toggle : button, name, Label(entry));
@@ -202,10 +209,7 @@ internal static class Rows
         KAWidget row = AddButton(m, template, name, entry.Definition.Key);
         float half = Lists.RowWidth(m) / 2f;
         const float nameWidth = 230, gap = 16, boxWidth = 110;
-        UILabel label = row.transform.Find("Label").GetComponent<UILabel>();
-        label.alignment = NGUIText.Alignment.Left;
-        label.width = (int)nameWidth;
-        label.transform.localPosition = new Vector3(-half + 24 + nameWidth / 2, label.transform.localPosition.y, 0);
+        LabelLeft(row, half, nameWidth);
 
         // Children of the row widget, so they register with the row rather than as list items.
         Transform s = Object.Instantiate(sliderTemplate.gameObject, row.transform).transform;
@@ -257,6 +261,106 @@ internal static class Rows
         }
         EventDelegate.Add(box.onSubmit, Commit);
         UIEventListener.Get(box.gameObject).onSelect += (_, selected) => { if (!selected) Commit(); };
+    }
+
+    /// <summary>For rows holding their own control (slider, dropdown): no button look, as on the Audio/Visual
+    /// page, and the label moved to the left. The row keeps its collider so dragging on it still scrolls.</summary>
+    private static void LabelLeft(KAWidget row, float half, float width)
+    {
+        row.transform.Find("Background")?.gameObject.SetActive(false);
+        UILabel label = row.transform.Find("Label").GetComponent<UILabel>();
+        label.alignment = NGUIText.Alignment.Left;
+        label.width = (int)width;
+        label.transform.localPosition = new Vector3(-half + 24 + width / 2, label.transform.localPosition.y, 0);
+    }
+
+    /// <summary>[name ........ [value v]] using a copy of the Graphics settings' dropdown (UiGraphicSettingItem,
+    /// whose Update closes the list on Cancel or a click elsewhere), widened for enum names.</summary>
+    private static void AddDropdownRow(UiSettingsMenu m, KAWidget template, Transform dropdownTemplate, Transform optionTemplate,
+                                       string name, ConfigEntryBase entry)
+    {
+        const float boxWidth = 260, boxHeight = 42;
+        KAWidget row = AddButton(m, template, name, entry.Definition.Key);
+        float half = Lists.RowWidth(m) / 2f;
+        LabelLeft(row, half, half * 2 - boxWidth - 70);
+
+        // A child of the row widget, so it registers with the row rather than as a list item.
+        Transform item = Object.Instantiate(dropdownTemplate.gameObject, row.transform).transform;
+        item.name = "Dropdown";
+        item.localPosition = new Vector3(half - 24 - boxWidth / 2, 0, 0);
+        var setting = item.GetComponent<UiGraphicSettingItem>();
+        setting.Init(default, entry.Definition.Key); // wires the close-on-click-elsewhere behaviour
+        setting.SetVisibility(true); // the template is a hidden widget, which disables everything under it
+
+        item.Find("TxtOption")?.gameObject.SetActive(false); // the row label names the setting
+        Transform valueBox = item.Find("TxtSetting");
+        UISprite boxBg = valueBox.Find("Background").GetComponent<UISprite>();
+        boxBg.width = (int)boxWidth;
+        boxBg.height = (int)boxHeight;
+        boxBg.depth = 2; // above the row's own background
+        UILabel valueLabel = valueBox.Find("Label").GetComponent<UILabel>();
+        valueLabel.pivot = UIWidget.Pivot.Left;
+        valueLabel.width = (int)boxWidth - 52;
+        valueLabel.alignment = NGUIText.Alignment.Left;
+        valueLabel.transform.localPosition = new Vector3(-boxWidth / 2 + 14, 0, 0);
+        valueLabel.depth = 3;
+
+        // The arrow sits at the box's right end; its collider covers the whole box.
+        Transform arrow = item.Find("BtnGraphicsDropDown");
+        float arrowX = boxWidth / 2 - 22;
+        arrow.localPosition = new Vector3(arrowX, 0, 0);
+        arrow.Find("Background").GetComponent<UISprite>().depth = 4;
+        BoxCollider arrowCol = arrow.GetComponent<BoxCollider>();
+        arrowCol.enabled = true;
+        arrowCol.center = new Vector3(-arrowX, 0, 0);
+        arrowCol.size = new Vector3(boxWidth, boxHeight, 1);
+
+        // The list: above our list and scrollbar, as wide as the box, using a widened option template.
+        KAUIDropDownMenu dropdown = item.GetComponentInChildren<KAUIDropDownMenu>(true);
+        int depth = m.GetComponent<UIPanel>().depth + 3;
+        foreach (UIPanel panel in item.Find("Options").GetComponentsInChildren<UIPanel>(true))
+            panel.depth = depth;
+        UIPanel listPanel = dropdown.GetComponent<UIPanel>();
+        Vector4 clip = listPanel.baseClipRegion;
+        listPanel.baseClipRegion = new Vector4(0, clip.y, boxWidth, clip.w);
+        dropdown.GetComponentInChildren<KAUIMenuGrid>(true).cellWidth = boxWidth;
+        GameObject option = Lists.InstantiateInactive(optionTemplate.gameObject, item.Find("Options"));
+        option.name = "WideOptionTemplate";
+        option.GetComponentInChildren<UISprite>().width = (int)boxWidth - 6;
+        UILabel optionLabel = option.GetComponentInChildren<UILabel>();
+        optionLabel.width = (int)boxWidth - 26;
+        optionLabel.transform.localPosition = new Vector3(-(boxWidth - 6) / 2 + 10, optionLabel.transform.localPosition.y, 0);
+        option.GetComponent<BoxCollider>().size = new Vector3(boxWidth - 6, 30, 1);
+        dropdown._Template = option.GetComponent<KAWidget>();
+
+        var values = new Dictionary<KAWidget, object>();
+        foreach (object v in Enum.GetValues(entry.SettingType))
+        {
+            KAWidget w = dropdown.AddWidget(v.ToString());
+            w.SetText(v.ToString());
+            values[w] = v;
+        }
+        valueBox.GetComponent<KAWidget>().SetText(entry.BoxedValue.ToString());
+        // Start closed. The new list and options run Start on the next frame and show themselves (and
+        // UpdateState(false) is a no-op while the list already counts as hidden), so close it afterwards.
+        m.StartCoroutine(CloseAfterStart(dropdown));
+        dropdown.onItemSelected += (w, _) =>
+        {
+            if (!values.TryGetValue(w, out object v))
+                return;
+            entry.BoxedValue = v;
+            valueBox.GetComponent<KAWidget>().SetText(entry.BoxedValue.ToString());
+        };
+    }
+
+    private static IEnumerator CloseAfterStart(KAUIDropDownMenu dropdown)
+    {
+        yield return null;
+        yield return null;
+        if (dropdown == null)
+            yield break;
+        dropdown.SetVisibility(true);
+        dropdown.UpdateState(false);
     }
 
     private static char ValidateInteger(string text, int index, char ch) =>
