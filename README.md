@@ -8,6 +8,23 @@ This repo holds two projects:
 - `ModSwitch/`: a BepInEx preloader patcher, installed to `BepInEx/patchers/ModSwitch/`, that applies the on/off
   switches at the next launch. It shares `ModSwitch/SwitchState.cs` with the plugin.
 
+## Screenshots
+
+<img src="docs/mods-tab.webp" alt="The Mods tab in the Settings window" width="600">
+
+The Mods tab: one card per installed mod, with its version and description. The checkbox turns a mod on or off.
+Mods that are off are greyed out with an "off" tag, and Configure opens that mod's settings.
+
+<img src="docs/settings-popup.webp" alt="First Person settings popup" width="600">
+
+A mod's settings popup, grouped into Settings and Keybinds. Each setting gets a control that matches its type: a
+toggle for on/off values, a slider with a box you can type into for numbers, and a dropdown for choices.
+
+<img src="docs/keybinds-popup.webp" alt="Game Hotkeys settings popup" width="600">
+
+Keybinds: click a row, then press the new key (Esc cancels). While you're picking a key, the game and other mods
+ignore it.
+
 ## The Mods tab
 
 - **Mods page** (built on the tab's first click, not on every window open): one card per BepInEx plugin, framed
