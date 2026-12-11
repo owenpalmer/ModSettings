@@ -16,6 +16,11 @@ Each section is proven code + what we learned. This becomes the ModSettings plug
 - Click flow: NGUI -> `KAUI.OnClick(widget)` on the window -> `widget.OnClick()` (a toggle's own
   OnClick does its SetChecked). `UiOptions.OnClick` calls `base.OnClick` first.
 - New KAWidgets under a KAUI self-register on Start (`mUI.AddWidget(this)`), so clones get clicks.
+  GOTCHA: that hand-off is the UI camera's (`KAUICamera.NotifyEvent` → `pEvents.ProcessClickEvent`), and it
+  consumes the event: a `UIEventListener` on a window's widget (clone or not) never hears a real click, though
+  `go.SendMessage("OnClick")` from `sod eval` reaches it (a test that lies). Take the click in a postfix on the
+  window's `OnClick`, and test by invoking `NotifyEvent` on the UI camera. Widgets under no KAUI get plain NGUI
+  events (`UIEventListener` works).
 
 ## Step 1 — Mods tab (works)
 ```csharp
