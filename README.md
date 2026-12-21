@@ -56,10 +56,10 @@ other mods ignore it.
 - **InputGuard**: while a value box has focus or a key capture runs, game actions and other mods' hotkeys are
   suppressed.
 - **On/off switches**: the checkbox on each card takes effect at once: it's saved to the switch file, which
-  ModSwitch applies at the next launch, and mods that implement the runtime hooks (below) switch right away. The
-  line under the list says "Restart required: X turns off" while anything waits for a restart, with a Restart button
-  beside it (below). Cards show "off/on after
-  restart" in gold, "needs X" in orange when a dependency is off, "off" / "not loaded, needs X" in grey.
+  ModSwitch applies at the next launch, and mods that implement the runtime hooks (below) switch right away. While
+  anything waits for a restart, the list gets shorter to make room for a line under it, "Restart required: X turns
+  off", with a Restart button (below). Cards show "off/on after restart" in gold, "needs X" in orange when a
+  dependency is off, "off" / "not loaded, needs X" in grey.
   Unticking a plugin another one needs, or ticking one whose dependency is off, asks first (game dialog).
   Mod Settings' own card has no checkbox: without this tab you couldn't turn it back on.
 - **Next to other mods' tabs**: ours goes under the last tab, and more than four are flattened a little to fit. If

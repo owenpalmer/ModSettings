@@ -203,3 +203,6 @@ register on rows. Fixes (now in `Lists.cs`):
   around the "Default" button (its `Frame` child) is like that, so only the face got lower. Set it to `Free` first.
 - **Centring**: the frame's gold lines aren't centred in its rect (their middle is 5.6 above the rect's, 3.7 on a low card).
   To measure, photograph the UI enlarged without touching the window: `ScreenCapture.CaptureScreenshot(path, 3)`.
+- **Changing a list's height**: setting `UIPanel.baseClipRegion` makes the scroll view re-apply its scrollbar's value to the
+  new size, which moves the rows under the pointer. `Lists.SetHeight` puts them back, and `Lists.Reveal` then scrolls only
+  as far as the clicked card needs.

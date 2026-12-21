@@ -25,7 +25,8 @@ internal static class ModsTab
     private const string ModalName = "PfUiModSettingsPopUp";
     private const string StatusName = "TxtModsStatus", RestartName = "BtnModsRestart";
     private const float TabX = -282, TabTop = 191, TabPitch = 81, TabRoom = 375; // the tab column, down to "Viking List"
-    private const float BarHeight = 50; // under the Mods list: the status line ("Restart required: ...")
+    // The Mods list fills the window's inner frame, less the status line ("Restart required: ...") while there is one.
+    internal const float ListHeight = 438, StatusHeight = 54;
     internal static readonly ManualLogSource Log = BepInEx.Logging.Logger.CreateLogSource("ModSettings");
 
     /// <summary>(Re)installs patches and rebuilds the UI in any open Settings window. Safe to call repeatedly (hot reload).</summary>
@@ -151,19 +152,19 @@ internal static class ModsTab
         Transform center = ui.transform.Find("Anchor-Center");
         if (center.Find(PageName) != null)
             return;
-        // Page: the mod cards in the Gameplay page menu's spot, with a status line under them.
+        // Page: the mod cards in the Gameplay page menu's spot, with a status line at the bottom when it's needed.
         Transform gameplay = center.Find("TabPageGameplay");
         var page = new GameObject(PageName) { layer = gameplay.gameObject.layer };
         page.transform.SetParent(center, false);
         page.SetActive(false);
-        Vector3 area = gameplay.Find("UiSettingMenu").localPosition;
-        var size = new Vector2(600, 434);
-        Lists.Create(center, page.transform, "UiModsMenu", area + new Vector3(0, BarHeight / 2, 0), size - new Vector2(0, BarHeight), 51);
-        BuildStatusBar(center, page.transform, new Vector2(area.x - size.x / 2, area.x + size.x / 2), area.y - size.y / 2 + BarHeight / 2);
+        Vector3 area = gameplay.Find("UiSettingMenu").localPosition - new Vector3(0, 2, 0); // the frame's middle
+        var size = new Vector2(600, ListHeight);
+        Lists.Create(center, page.transform, "UiModsMenu", area, size, 51);
+        BuildStatusBar(center, page.transform, new Vector2(area.x - size.x / 2, area.x + size.x / 2), area.y - size.y / 2 + StatusHeight / 2);
         Lists.Count(page);
     }
 
-    /// <summary>[which changes wait for a restart ........ (Restart)] under the Mods list. The button is a copy of the
+    /// <summary>[which changes wait for a restart ........ (Restart)] at the bottom of the page. The button is a copy of the
     /// Graphics settings' "Default"; its KAWidget finds its KAUI on Start, so clicks arrive at UiOptions.OnClick.</summary>
     private static void BuildStatusBar(Transform center, Transform page, Vector2 xRange, float y)
     {

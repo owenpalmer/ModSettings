@@ -242,6 +242,7 @@ internal static class ModCards
         if (status == null)
             return;
         List<Switches.Mod> waiting = cards.Keys.Where(m => m.Pending).OrderBy(m => m.Name).ToList();
+        Lists.SetHeight(Menu, waiting.Count > 0 ? ModsTab.ListHeight - ModsTab.StatusHeight : ModsTab.ListHeight);
         bool canRestart = waiting.Count > 0 && Switches.PatcherInstalled;
         restartButton?.SetActive(canRestart);
         if (canRestart)
@@ -297,8 +298,10 @@ internal static class ModCards
     private static void Switch(IEnumerable<Switches.Mod> list, bool on)
     {
         Switches.Set(mods, list, on); // a failed hook is logged and simply stays pending
-        if (Menu != null && Menu.gameObject.activeInHierarchy)
-            Refresh();
+        if (Menu == null || !Menu.gameObject.activeInHierarchy)
+            return;
+        Refresh();
+        Lists.Reveal(Menu, cards[list.Last()]); // the status line may have come up over it
     }
 
     private static string Names(IEnumerable<Switches.Mod> list) => string.Join(", ", list.Select(m => m.Name).ToArray());

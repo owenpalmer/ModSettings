@@ -14,7 +14,7 @@ internal static class Lists
 {
     internal const float ColumnGap = 32;
     private const float ScrollBarRoom = 28;  // rows sit left of centre by half of this
-    private const float ScrollBarInset = 26; // track inset from the list's top/bottom (arrows go there)
+    private const int ScrollBarInset = 26;   // track inset from the list's top/bottom (arrows go there)
 
     /// <summary>Creates an empty scrolling list under <paramref name="parent"/>. It fills up row by row; whoever fills it calls
     /// <see cref="SetRows"/> first.</summary>
@@ -48,10 +48,42 @@ internal static class Lists
 
         var scroll = list.GetComponent<KAUIDraggablePanel>();
         scroll.scrollWheelFactor = 800f; // this NGUI scales wheel input by the UI root's tiny world scale; 800 ~ one row per notch
-        AddDragArea(root.transform, list, scroll, size);
-        AddScrollBar(center, root.transform, list, scroll, size, panelDepth + 1);
+        AddDragArea(root.transform, list, scroll);
+        AddScrollBar(center, root.transform, list, scroll, panelDepth + 1);
+        FitParts(menu);
         root.SetActive(true);
         return menu;
+    }
+
+    /// <summary>Changes how much of the list shows, from its top edge down. The rows stay where they are, unless that leaves a
+    /// gap under the last one.</summary>
+    public static void SetHeight(KAUIMenu menu, float height)
+    {
+        var panel = menu.GetComponent<UIPanel>();
+        Vector4 clip = panel.baseClipRegion;
+        if (clip.w == height)
+            return;
+        // The scroll view reacts by keeping its scrollbar's value, which moves the rows; put them back.
+        Vector3 position = menu.transform.localPosition;
+        Vector2 offset = panel.clipOffset;
+        panel.baseClipRegion = new Vector4(clip.x, clip.y + (clip.w - height) / 2, clip.z, height);
+        menu.transform.localPosition = position;
+        panel.clipOffset = offset;
+        FitParts(menu);
+        var scroll = menu.GetComponent<UIScrollView>();
+        scroll.RestrictWithinBounds(instant: true);
+        scroll.UpdateScrollbars(recalculateBounds: true);
+    }
+
+    /// <summary>Scrolls just far enough to show all of a row that the list's bottom edge cuts off.</summary>
+    public static void Reveal(KAUIMenu menu, KAWidget row)
+    {
+        var panel = menu.GetComponent<UIPanel>();
+        Vector4 view = panel.finalClipRegion; // where the rows are: they move with the list when it scrolls
+        float bottom = menu.transform.InverseTransformPoint(row.transform.position).y - row.GetComponent<BoxCollider>().size.y / 2;
+        float hidden = view.y - view.w / 2 + panel.clipSoftness.y - bottom;
+        if (hidden > 0)
+            menu.GetComponent<UIScrollView>().MoveRelative(new Vector3(0, hidden, 0));
     }
 
     /// <summary>Sets how high the rows are and how far apart.</summary>
@@ -60,7 +92,8 @@ internal static class Lists
         KAUIMenuGrid grid = menu.GetComponentInChildren<KAUIMenuGrid>(true);
         grid.cellHeight = height + gap;
         Vector3 first = grid.transform.localPosition; // the first row's middle
-        first.y = menu.GetComponent<UIPanel>().baseClipRegion.w / 2 - height / 2 - 10;
+        Vector4 clip = menu.GetComponent<UIPanel>().baseClipRegion;
+        first.y = clip.y + clip.w / 2 - height / 2 - 10;
         grid.transform.localPosition = first;
     }
 
@@ -138,19 +171,33 @@ internal static class Lists
 
     /// <summary>Invisible drag/wheel catcher behind the rows. It stays outside the moving list, and its
     /// panel (the parent window's) sorts below the list's panel, so rows still win clicks.</summary>
-    private static void AddDragArea(Transform root, Transform list, UIScrollView scroll, Vector2 size)
+    private static void AddDragArea(Transform root, Transform list, UIScrollView scroll)
     {
         var area = new GameObject("DragArea") { layer = list.gameObject.layer };
         area.transform.SetParent(root, false);
-        var widget = area.AddComponent<UIWidget>();
-        widget.width = (int)size.x;
-        widget.height = (int)size.y;
-        widget.depth = -10;
-        area.AddComponent<BoxCollider>().size = new Vector3(size.x, size.y, 1);
+        area.AddComponent<UIWidget>().depth = -10;
+        area.AddComponent<BoxCollider>();
         area.AddComponent<UIDragScrollView>().scrollView = scroll;
     }
 
-    private static void AddScrollBar(Transform center, Transform root, Transform list, KAUIDraggablePanel scroll, Vector2 size, int depth)
+    /// <summary>Fits the drag area and the scrollbar to the part of the list that shows.</summary>
+    private static void FitParts(KAUIMenu menu)
+    {
+        Vector4 clip = menu.GetComponent<UIPanel>().baseClipRegion;
+        Transform root = menu.transform.parent, area = root.Find("DragArea"), bar = root.Find("ScrollBarPanel/VScrollBar");
+        area.localPosition = new Vector3(clip.x, clip.y, 0);
+        area.GetComponent<UIWidget>().SetDimensions((int)clip.z, (int)clip.w);
+        area.GetComponent<BoxCollider>().size = new Vector3(clip.z, clip.w, 1);
+        if (bar == null)
+            return;
+        int track = (int)clip.w - 2 * ScrollBarInset;
+        bar.localPosition = new Vector3(clip.x + clip.z / 2 - 16, clip.y + clip.w / 2 - ScrollBarInset, 0);
+        bar.Find("Background").GetComponent<UIWidget>().height = track; // it resizes its collider itself
+        bar.Find("Foreground").GetComponent<UIWidget>().height = track;
+        bar.Find("ArrowDown").localPosition = new Vector3(0, -track - 14, 0);
+    }
+
+    private static void AddScrollBar(Transform center, Transform root, Transform list, KAUIDraggablePanel scroll, int depth)
     {
         Transform template = center.Find("TabPageAudioVisual/PfUiGraphicSettings/GraphicsGroupTemplate/Options/Panel/VScrollBar");
         if (template == null)
@@ -164,18 +211,6 @@ internal static class Lists
         Transform bar = Object.Instantiate(template.gameObject, holder.transform).transform;
         bar.name = "VScrollBar";
         bar.gameObject.SetActive(true);
-
-        float height = size.y - 2 * ScrollBarInset;
-        bar.localPosition = new Vector3(size.x / 2 - 16, size.y / 2 - ScrollBarInset, 0);
-        foreach (string part in new[] { "Background", "Foreground" })
-        {
-            UIWidget w = bar.Find(part).GetComponent<UIWidget>();
-            w.height = (int)height;
-            BoxCollider c = w.GetComponent<BoxCollider>();
-            if (c != null)
-                c.size = new Vector3(c.size.x, height, c.size.z);
-        }
-        bar.Find("ArrowDown").localPosition = new Vector3(0, -height - 14, 0);
         scroll.verticalScrollBar = bar.GetComponent<UIScrollBar>();
         scroll.showScrollBars = UIScrollView.ShowCondition.Always;
         // KAUIMenu caches its KAScrollBar from verticalScrollBar on Start (may already have run).
