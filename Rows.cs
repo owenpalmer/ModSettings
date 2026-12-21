@@ -14,15 +14,21 @@ namespace SoDMods.ModSettings;
 /// Fills the settings modal's list (one row per setting of the clicked mod; the Mods page's cards are
 /// <see cref="ModCards"/>) and holds row helpers both use. Setting rows by type:
 ///   bool                       -> toggle (the game's MMO-style toggle button)
-///   KeyCode / KeyboardShortcut -> click, then press a key (modifiers held count for shortcuts)
-///   enum                       -> click to cycle values
-///   int / float / double       -> click the left half to decrease, the right half to increase
+///   KeyCode / KeyboardShortcut -> a button with the key; click it, then press another (modifiers held count for shortcuts)
+///   enum                       -> a dropdown
+///   int / float / double       -> a slider and a box to type in (an int without a range: a button, whose left half
+///                                 decreases it and right half increases it)
 /// Other types (strings, dictionaries, ...) are left to ConfigurationManager (F1).
 /// </summary>
 internal static class Rows
 {
     internal static readonly Color HeaderColor = new(0.839f, 0.616f, 0.267f); // the selected tab's gold
     internal static readonly Color DisabledColor = new(0.6f, 0.6f, 0.6f);
+
+    // A row: [name ..... control], the control in the right part of the row whatever its type, so columns line up.
+    internal const float Height = 52, Gap = 14;
+    private const float Pad = 8, NameShare = 0.44f; // of the row's width
+    private const float DropdownHeight = 42;
 
     private static KAUIMenu settingsMenu;
     private static readonly Dictionary<KAWidget, ConfigEntryBase> settingRows = new();
@@ -34,7 +40,8 @@ internal static class Rows
     private static readonly KeyCode[] Modifiers =
         { KeyCode.LeftControl, KeyCode.RightControl, KeyCode.LeftShift, KeyCode.RightShift, KeyCode.LeftAlt, KeyCode.RightAlt };
 
-    public static bool IsCapturing => capturing != null;
+    // Closing the window ends the capture without a word: the coroutine stops with its list.
+    public static bool IsCapturing => capturing != null && capturing.gameObject.activeInHierarchy;
 
     /// <summary>True while one of our value boxes has keyboard focus.</summary>
     public static bool IsTyping()
@@ -70,41 +77,68 @@ internal static class Rows
         var groups = entries.Select(e => e.Definition.Section).Distinct().Count() > 1
             ? entries.GroupBy(e => e.Definition.Section).ToList()
             : entries.GroupBy(e => IsKey(e.SettingType) ? "Keybinds" : "Settings").OrderBy(g => g.Key == "Keybinds").ToList();
-        foreach (var group in groups)
+
+        void AddSetting(ConfigEntryBase entry)
         {
-            if (groups.Count > 1)
-                AddHeader(m, button, group.Key);
-            foreach (ConfigEntryBase entry in group)
+            string name = $"Setting_{entry.Definition.Section}_{entry.Definition.Key}";
+            if (sliderTemplate != null && SliderRange(entry) is { } range)
             {
-                string name = $"Setting_{entry.Definition.Section}_{entry.Definition.Key}";
-                if (sliderTemplate != null && SliderRange(entry) is { } range)
-                {
-                    AddSliderRow(m, button, sliderTemplate, fieldStyle, name, entry, range);
-                    continue;
-                }
-                if (entry.SettingType.IsEnum && !IsKey(entry.SettingType) && dropdownTemplate != null && optionTemplate != null) // KeyCode is an enum too
-                {
-                    AddDropdownRow(m, button, dropdownTemplate, optionTemplate, name, entry);
-                    continue;
-                }
-                KAWidget w = AddButton(m, entry.SettingType == typeof(bool) ? toggle : button, name, Label(entry));
-                settingRows[w] = entry;
-                if (w is KAToggleButton t)
-                    t.SetChecked((bool)entry.BoxedValue);
+                AddSliderRow(m, button, sliderTemplate, fieldStyle, name, entry, range);
+                return;
+            }
+            if (entry.SettingType.IsEnum && !IsKey(entry.SettingType) && dropdownTemplate != null && optionTemplate != null) // KeyCode is an enum too
+            {
+                AddDropdownRow(m, button, dropdownTemplate, optionTemplate, name, entry);
+                return;
+            }
+            KAWidget w = AddButtonRow(m, entry.SettingType == typeof(bool) ? toggle : button, name, entry);
+            settingRows[w] = entry;
+            if (w is KAToggleButton t)
+                t.SetChecked((bool)entry.BoxedValue);
+        }
+
+        // Each section gets a column; from the third on, they go under whichever is shorter. With only one there's
+        // nothing to tell apart: no header, and it's split over the columns.
+        var columns = Enumerable.Range(0, Lists.Columns(m)).Select(_ => new List<Action>()).ToArray();
+        if (groups.Count == 1)
+        {
+            int perColumn = Mathf.CeilToInt((float)entries.Count / columns.Length);
+            for (int i = 0; i < entries.Count; i++)
+            {
+                ConfigEntryBase entry = entries[i];
+                columns[i / perColumn].Add(() => AddSetting(entry));
             }
         }
-        SetArrowStep(m);
+        else
+        {
+            foreach (var group in groups)
+            {
+                List<Action> column = columns.OrderBy(c => c.Count).First(); // the leftmost of equals
+                column.Add(() => AddText(m, button, "Header_" + group.Key, group.Key, HeaderColor));
+                column.AddRange(group.Select(entry => (Action)(() => AddSetting(entry))));
+            }
+        }
+        // The grid fills up row by row, so add them across.
+        for (int row = 0; row < columns.Max(c => c.Count); row++)
+            foreach (List<Action> column in columns)
+                if (row < column.Count)
+                    column[row]();
+                else
+                    AddText(m, button, "Empty", "", HeaderColor);
         m.GetComponent<UIScrollView>().ResetPosition();
     }
 
-    /// <summary>The scrollbar arrows move the bar by a fixed fraction (_ScrollDelta, 10% by default);
-    /// make one click scroll exactly one row.</summary>
-    internal static void SetArrowStep(KAUIMenu m)
+    /// <summary>KAUIMenu.ButtonClicked prefix: the scrollbar's arrows move it by a fixed fraction, 10% by default. In our
+    /// lists that's one row.</summary>
+    internal static void ArrowStepPrefix(KAUIMenu __instance)
     {
-        float view = m.GetComponent<UIPanel>().baseClipRegion.w;
-        float cell = m.GetComponentInChildren<KAUIMenuGrid>(true).cellHeight;
-        float content = m.GetNumItems() * cell + 20;
-        m._ScrollDelta = content > view ? Mathf.Clamp01(cell / (content - view)) : 1f;
+        if (__instance != settingsMenu && __instance != ModCards.Menu)
+            return;
+        UIPanel panel = __instance.GetComponent<UIPanel>();
+        float view = panel.baseClipRegion.w - 2 * panel.clipSoftness.y;
+        float hidden = __instance.GetComponent<UIScrollView>().bounds.size.y - view;
+        float row = __instance.GetComponentInChildren<KAUIMenuGrid>(true).cellHeight;
+        __instance._ScrollDelta = hidden > row ? row / hidden : 1;
     }
 
     internal static IEnumerable<ConfigEntryBase> EditableEntries(PluginInfo info)
@@ -139,6 +173,7 @@ internal static class Rows
         w.name = name;
         Stretch(w, Lists.RowWidth(m));
         // The MMO template carries "Turn On"/"Turn Off" tooltips; ours shouldn't.
+        AtlasManager.RemoveReference(w._TooltipInfo?._Atlas); // the widget counted it when it woke up (see Lists.Count)
         w._TooltipInfo = new KATooltipInfo();
         if (w is KAToggleButton toggle)
             toggle._CheckedTooltipInfo = new KATooltipInfo();
@@ -183,19 +218,27 @@ internal static class Rows
                                      ConfigEntryBase entry, (double min, double max, bool whole) range)
     {
         KAWidget row = AddButton(m, template, name, entry.Definition.Key);
-        float half = Lists.RowWidth(m) / 2f;
-        const float nameWidth = 230, gap = 16, boxWidth = 110;
-        LabelLeft(row, half, nameWidth);
+        row.transform.Find("Background")?.gameObject.SetActive(false);
+        PlaceName(m, row.transform.Find("Label").GetComponent<UILabel>());
+        (float left, float width) = ControlArea(m);
+        const float gap = 14, boxWidth = 84;
+        float track = width - gap - boxWidth;
 
         // Children of the row widget, so they register with the row rather than as list items.
         Transform s = Object.Instantiate(sliderTemplate.gameObject, row.transform).transform;
         s.name = "Slider";
         s.localScale = new Vector3(0.8f, 0.8f, 1);
-        float sliderLeft = -half + 24 + nameWidth + gap; // the track's pivot is its left end
-        s.localPosition = new Vector3(sliderLeft, 0, 0);
-        float sliderRight = sliderLeft + 400 * s.localScale.x;
+        s.localPosition = new Vector3(left, 0, 0); // the track's pivot is its left end
         UISlider slider = s.GetComponent<UISlider>();
-        UIInput box = AddValueBox(row.transform, new Vector3(sliderRight + gap + boxWidth / 2, 0, 0), boxWidth, range.whole, fieldStyle);
+        int length = (int)(track / s.localScale.x);
+        slider.foregroundWidget.width += length - slider.backgroundWidget.width;
+        slider.backgroundWidget.width = length;
+        if (slider.backgroundWidget.GetComponent<BoxCollider>() is { } hit)
+        {
+            hit.size = new Vector3(length, hit.size.y, hit.size.z);
+            hit.center = new Vector3(length / 2f, 0, 0);
+        }
+        UIInput box = AddValueBox(row.transform, new Vector3(left + width - boxWidth / 2, 0, 0), boxWidth, range.whole, fieldStyle);
 
         double span = range.max - range.min;
         // The Music slider template comes with a fixed step count; floats slide continuously (snapped to 1% below).
@@ -221,7 +264,7 @@ internal static class Rows
                 return;
             double v = range.min + slider.value * span;
             v = range.whole ? Math.Round(v) : Math.Round(v / (span / 100)) * (span / 100); // 1% steps for floats
-            entry.BoxedValue = Convert.ChangeType(Math.Round(v, 4), entry.SettingType);
+            Set(entry, Convert.ChangeType(Math.Round(v, 4), entry.SettingType));
             syncing = true;
             if (box != null)
                 box.value = Format(entry.BoxedValue);
@@ -232,22 +275,66 @@ internal static class Rows
         void Commit()
         {
             if (double.TryParse(box.value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double typed))
-                entry.BoxedValue = Convert.ChangeType(range.whole ? Math.Round(typed) : typed, entry.SettingType); // BepInEx clamps to AcceptableValues
+                Set(entry, Convert.ChangeType(range.whole ? Math.Round(typed) : typed, entry.SettingType)); // BepInEx clamps to AcceptableValues
             Show();
         }
         EventDelegate.Add(box.onSubmit, Commit);
-        UIEventListener.Get(box.gameObject).onSelect += (_, selected) => { if (!selected) Commit(); };
+        // Leaving the box counts as Enter. From the list's own events: the game's UI camera doesn't pass a widget's on, so a
+        // UIEventListener on the box never hears of it.
+        KAWidget edit = box.GetComponent<KAWidget>();
+        m.pEvents.OnSelect += (w, selected) => { if (!selected && w == edit) Commit(); };
     }
 
-    /// <summary>For rows holding their own control (slider, dropdown): no button look, as on the Audio/Visual
-    /// page, and the label moved to the left. The row keeps its collider so dragging on it still scrolls.</summary>
-    private static void LabelLeft(KAWidget row, float half, float width)
+    /// <summary>Where a row's control goes, from the row's middle.</summary>
+    private static (float left, float width) ControlArea(UiSettingsMenu m)
     {
-        row.transform.Find("Background")?.gameObject.SetActive(false);
-        UILabel label = row.transform.Find("Label").GetComponent<UILabel>();
+        float row = Lists.RowWidth(m), width = row * (1 - NameShare) - Pad;
+        return (row / 2 - Pad - width, width);
+    }
+
+    /// <summary>A setting's name, in the left part of its row; long ones take two lines, then shrink.</summary>
+    private static void PlaceName(UiSettingsMenu m, UILabel label)
+    {
+        float row = Lists.RowWidth(m);
+        int width = (int)(row * NameShare - Pad - 12);
+        label.pivot = UIWidget.Pivot.Left;
         label.alignment = NGUIText.Alignment.Left;
-        label.width = (int)width;
-        label.transform.localPosition = new Vector3(-half + 24 + width / 2, label.transform.localPosition.y, 0);
+        label.overflowMethod = UILabel.Overflow.ShrinkContent;
+        label.maxLineCount = 2;
+        label.fontSize = 22;
+        label.width = width;
+        label.height = (int)Height;
+        label.transform.localPosition = new Vector3(-row / 2 + Pad, 0, 0);
+    }
+
+    /// <summary>[name ..... [value]]: the row's button, shrunk to the control's place, says the value; its name is a label beside it.</summary>
+    private static KAWidget AddButtonRow(UiSettingsMenu m, KAWidget template, string name, ConfigEntryBase entry)
+    {
+        KAWidget w = AddButton(m, template, name, Value(entry));
+        (float left, float width) = ControlArea(m);
+        var middle = new Vector3(left + width / 2, 0, 0);
+        UILabel value = w.transform.Find("Label").GetComponent<UILabel>();
+        UILabel title = Object.Instantiate(value.gameObject, w.transform).GetComponent<UILabel>();
+        title.name = "Name";
+        title.textID = 0;
+        title.text = entry.Definition.Key;
+        title.ResetEnglishText();
+        PlaceName(m, title);
+        Lists.Count(title.gameObject);
+
+        value.overflowMethod = UILabel.Overflow.ShrinkContent;
+        value.maxLineCount = 1;
+        value.width = (int)width - 40;
+        value.height = (int)Height - 14;
+        value.transform.localPosition = middle;
+        UISprite background = w.transform.Find("Background").GetComponent<UISprite>();
+        background.width = (int)width;
+        background.height = (int)Height;
+        background.transform.localPosition = middle;
+        BoxCollider hit = w.GetComponent<BoxCollider>();
+        hit.size = new Vector3(width, Height, 1);
+        hit.center = middle;
+        return w;
     }
 
     /// <summary>[name ........ [value v]] using a copy of the Graphics settings' dropdown (UiGraphicSettingItem,
@@ -255,15 +342,15 @@ internal static class Rows
     private static void AddDropdownRow(UiSettingsMenu m, KAWidget template, Transform dropdownTemplate, Transform optionTemplate,
                                        string name, ConfigEntryBase entry)
     {
-        const float boxWidth = 260, boxHeight = 42;
         KAWidget row = AddButton(m, template, name, entry.Definition.Key);
-        float half = Lists.RowWidth(m) / 2f;
-        LabelLeft(row, half, half * 2 - boxWidth - 70);
+        row.transform.Find("Background")?.gameObject.SetActive(false);
+        PlaceName(m, row.transform.Find("Label").GetComponent<UILabel>());
+        (float left, float boxWidth) = ControlArea(m);
 
         // A child of the row widget, so it registers with the row rather than as a list item.
         Transform item = Object.Instantiate(dropdownTemplate.gameObject, row.transform).transform;
         item.name = "Dropdown";
-        item.localPosition = new Vector3(half - 24 - boxWidth / 2, 0, 0);
+        item.localPosition = new Vector3(left + boxWidth / 2, 0, 0);
         var setting = item.GetComponent<UiGraphicSettingItem>();
         setting.Init(default, entry.Definition.Key); // wires the close-on-click-elsewhere behaviour
         setting.SetVisibility(true); // the template is a hidden widget, which disables everything under it
@@ -272,7 +359,7 @@ internal static class Rows
         Transform valueBox = item.Find("TxtSetting");
         UISprite boxBg = valueBox.Find("Background").GetComponent<UISprite>();
         boxBg.width = (int)boxWidth;
-        boxBg.height = (int)boxHeight;
+        boxBg.height = (int)DropdownHeight;
         boxBg.depth = 2; // above the row's own background
         UILabel valueLabel = valueBox.Find("Label").GetComponent<UILabel>();
         valueLabel.pivot = UIWidget.Pivot.Left;
@@ -289,7 +376,7 @@ internal static class Rows
         BoxCollider arrowCol = arrow.GetComponent<BoxCollider>();
         arrowCol.enabled = true;
         arrowCol.center = new Vector3(-arrowX, 0, 0);
-        arrowCol.size = new Vector3(boxWidth, boxHeight, 1);
+        arrowCol.size = new Vector3(boxWidth, DropdownHeight, 1);
 
         // The list: above our list and scrollbar, as wide as the box, using a widened option template.
         KAUIDropDownMenu dropdown = item.GetComponentInChildren<KAUIDropDownMenu>(true);
@@ -324,9 +411,30 @@ internal static class Rows
         {
             if (!values.TryGetValue(w, out object v))
                 return;
-            entry.BoxedValue = v;
+            Set(entry, v);
             valueBox.GetComponent<KAWidget>().SetText(entry.BoxedValue.ToString());
         };
+    }
+
+    /// <summary>KAUIDropDownMenu.UpdateState postfix, for the dropdowns in our popup: puts the options under the box, or above
+    /// it where the settings list would cut them off. Closed, they shouldn't add to what the list can scroll to.</summary>
+    internal static void DropdownPostfix(KAUIDropDownMenu __instance, bool isDropped)
+    {
+        if (settingsMenu == null || !__instance.transform.IsChildOf(settingsMenu.transform))
+            return;
+        UIPanel panel = __instance.GetComponent<UIPanel>();
+        panel.enabled = isDropped;
+        settingsMenu.GetComponent<UIScrollView>().InvalidateBounds();
+        if (!isDropped)
+            return;
+        Transform options = __instance.transform.parent, view = settingsMenu.transform.parent; // the list itself moves when it scrolls
+        Vector4 clip = panel.baseClipRegion;
+        float height = Mathf.Min(clip.w, __instance.GetNumItems() * __instance.GetComponentInChildren<KAUIMenuGrid>(true).cellHeight);
+        float bottom = view.InverseTransformPoint(options.parent.position).y - DropdownHeight / 2 - height;
+        bool fits = bottom > -settingsMenu.GetComponent<UIPanel>().baseClipRegion.w / 2;
+        float top = panel.transform.localPosition.y + panel.clipOffset.y + clip.y + clip.w / 2; // the first option's, in their holder
+        options.localPosition = new Vector3(options.localPosition.x, (fits ? -DropdownHeight / 2 : DropdownHeight / 2 + height) - top,
+                                            options.localPosition.z);
     }
 
     private static IEnumerator CloseAfterStart(KAUIDropDownMenu dropdown)
@@ -375,7 +483,8 @@ internal static class Rows
             bg.depth = 2; // the chat background sits at -3, i.e. under the row's own background
             if (fieldStyle != null)
             {
-                bg.atlas = fieldStyle.atlas;
+                AtlasManager.RemoveReference(bg.atlas); // counted when the box woke up (see Lists.Count)
+                bg.atlas = AtlasManager.AddReference(fieldStyle.atlas);
                 bg.spriteName = fieldStyle.spriteName;
                 bg.type = fieldStyle.type;
                 bg.color = fieldStyle.color;
@@ -394,14 +503,15 @@ internal static class Rows
         return input;
     }
 
-    private static void AddHeader(UiSettingsMenu m, KAWidget template, string text)
+    /// <summary>A cell that's only text (a header, or nothing): no button look, and it can't be clicked.</summary>
+    private static void AddText(UiSettingsMenu m, KAWidget template, string name, string text, Color color)
     {
-        KAWidget w = AddButton(m, template, "Header_" + text, text);
+        KAWidget w = AddButton(m, template, name, text);
         w.transform.Find("Background")?.gameObject.SetActive(false);
         BoxCollider col = w.GetComponent<BoxCollider>();
         if (col != null)
             col.enabled = false;
-        SetLabelColor(w, HeaderColor);
+        SetLabelColor(w, color);
     }
 
     internal static void SetLabelColor(KAWidget w, Color color)
@@ -430,17 +540,22 @@ internal static class Rows
             w.transform.Find(icon)?.gameObject.SetActive(false);
     }
 
-    private static string Label(ConfigEntryBase e, string valueOverride = null)
+    /// <summary>Changes a setting and saves it. BepInEx's own entries save themselves; the ones another mod made (Config
+    /// Tweaks' for First Person) only change, and would be back to the old value after a restart.</summary>
+    private static void Set(ConfigEntryBase entry, object value)
     {
-        string value = valueOverride ?? e.BoxedValue switch
-        {
-            bool b => b ? "ON" : "OFF",
-            float or double or int => $"<  {Format(e.BoxedValue)}  >",
-            null => "none",
-            object v => v.ToString(),
-        };
-        return $"{e.Definition.Key}   {value}";
+        entry.BoxedValue = value;
+        if (entry.GetType().Assembly != typeof(ConfigEntryBase).Assembly && entry.ConfigFile.SaveOnConfigSet)
+            entry.ConfigFile.Save();
     }
+
+    private static string Value(ConfigEntryBase e) => e.BoxedValue switch
+    {
+        bool b => b ? "ON" : "OFF",
+        float or double or int => $"<  {Format(e.BoxedValue)}  >",
+        null => "none",
+        object v => v.ToString(),
+    };
 
     private static string Format(object number) => number is float or double
         ? Convert.ToDouble(number).ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)
@@ -465,7 +580,7 @@ internal static class Rows
         Type type = entry.SettingType;
         if (value is bool b)
         {
-            entry.BoxedValue = !b;
+            Set(entry, !b);
             (w as KAToggleButton)?.SetChecked(!b);
         }
         else if (IsKey(type))
@@ -479,20 +594,21 @@ internal static class Rows
         else if (type.IsEnum)
         {
             Array values = Enum.GetValues(type);
-            entry.BoxedValue = values.GetValue((Array.IndexOf(values, value) + 1) % values.Length);
+            Set(entry, values.GetValue((Array.IndexOf(values, value) + 1) % values.Length));
         }
         else
         {
             Step(w, entry);
         }
-        w.SetText(Label(entry));
+        w.SetText(Value(entry));
     }
 
     /// <summary>Numbers: the click's side of the button decides the direction.</summary>
     private static void Step(KAWidget w, ConfigEntryBase entry)
     {
         Camera cam = UICamera.currentCamera != null ? UICamera.currentCamera : NGUITools.FindCameraForLayer(w.gameObject.layer);
-        float localX = w.transform.InverseTransformPoint(cam.ScreenToWorldPoint(UICamera.lastEventPosition)).x;
+        float localX = w.transform.InverseTransformPoint(cam.ScreenToWorldPoint(UICamera.lastEventPosition)).x
+                       - w.GetComponent<BoxCollider>().center.x;
         int direction = localX < 0 ? -1 : 1;
 
         Type type = entry.SettingType;
@@ -509,15 +625,15 @@ internal static class Rows
             next = Math.Max(next, Convert.ToDouble(min));
         if (max != null)
             next = Math.Min(next, Convert.ToDouble(max));
-        entry.BoxedValue = Convert.ChangeType(next, type);
+        Set(entry, Convert.ChangeType(next, type));
     }
 
     private static IEnumerator CaptureKey(KAWidget w, ConfigEntryBase entry)
     {
         if (capturing != null && settingRows.TryGetValue(capturing, out ConfigEntryBase previous))
-            capturing.SetText(Label(previous)); // only one row captures at a time
+            capturing.SetText(Value(previous)); // only one row captures at a time
         capturing = w;
-        w.SetText(Label(entry, "press a key...  (Esc cancels)"));
+        w.SetText("press a key (Esc cancels)");
         yield return null; // skip the frame of the click itself
 
         KeyCode released = KeyCode.None; // the key we wait on before releasing the input guard
@@ -531,14 +647,14 @@ internal static class Rows
             if (pressed != KeyCode.None)
             {
                 if (!cancel)
-                    entry.BoxedValue = entry.SettingType == typeof(KeyboardShortcut) ? new KeyboardShortcut(pressed, held) : pressed;
+                    Set(entry, entry.SettingType == typeof(KeyboardShortcut) ? new KeyboardShortcut(pressed, held) : pressed);
                 released = pressed;
                 break;
             }
             yield return null;
         }
         if (w != null)
-            w.SetText(Label(entry));
+            w.SetText(Value(entry));
         // Keep game actions and hotkeys blocked until the key comes back up, or its key-up (e.g. K for the
         // journal, now bound to K) would fire right after binding.
         while (capturing == w && released != KeyCode.None)

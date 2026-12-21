@@ -10,6 +10,8 @@ This repo holds two projects:
 
 ## Screenshots
 
+These show an earlier version. The settings popup now fills most of the screen, with two columns and an eye button.
+
 <img src="docs/mods-tab.webp" alt="The Mods tab in the Settings window" width="600">
 
 The Mods tab: one card per installed mod, with its version and description. The checkbox turns a mod on or off.
@@ -22,8 +24,8 @@ toggle for on/off values, a slider with a box you can type into for numbers, and
 
 <img src="docs/keybinds-popup.webp" alt="Game Hotkeys settings popup" width="600">
 
-Keybinds: click a row, then press the new key (Esc cancels). While you're picking a key, the game and other mods
-ignore it.
+Keybinds: click the button beside a name, then press the new key (Esc cancels). While you're picking a key, the game and
+other mods ignore it.
 
 ## The Mods tab
 
@@ -33,13 +35,19 @@ ignore it.
   popup; it's faded unless the mod is on and running, and absent when the mod has nothing editable here.
   Descriptions: a Thunderstore `manifest.json` next to the DLL, else the DLL's `[AssemblyDescription]`, else a
   built-in line for popular mods (`Switches.KnownDescriptions`), else the settings count.
-- **Settings popup**: a copy of the Hotkeys popup with the mod's settings in a scrolling list. Headers per config
-  section; single-section mods are split into Settings / Keybinds.
-- **Controls by type**: bool -> toggle button; KeyCode / KeyboardShortcut -> click, then press a key (Esc cancels);
-  float, or int with a range -> the Music slider + a typed override box (digits only; may exceed the slider range,
-  only the entry's AcceptableValueRange applies); enum -> the Graphics-style dropdown; unbounded int -> click
-  stepper (left half -, right half +). Strings, dictionaries etc. are left to ConfigurationManager (F1).
-  Slider/dropdown rows have no button background (like the Audio/Visual page); toggle and key rows keep it.
+- **Settings popup**: a copy of the Hotkeys popup, enlarged to most of the screen, with the mod's settings in a scrolling
+  list of two columns. Each config section gets a column with a header; from the third on, they go under whichever column
+  is shorter. Single-section mods are split into Settings / Keybinds; with only one of those there's no header, and the
+  settings are spread over both columns.
+- **The eye** in the popup's top left corner hides both windows' backgrounds and the dimming behind them, to watch the game
+  while changing what it looks like. The settings, the eye, the X and the scrollbar stay; clicks still don't reach the game.
+  Each mod's popup remembers its own state, also after a restart (`BepInEx/config/sodmods.modsettings.cfg`).
+- **Controls by type**, right of the setting's name: bool -> toggle button; KeyCode / KeyboardShortcut -> a button with the
+  key: click it, then press another (Esc cancels); float, or int with a range -> the Music slider + a typed override box
+  (digits only; may exceed the slider range, only the entry's AcceptableValueRange applies); enum -> the Graphics-style
+  dropdown, which opens upwards where there's no room below; unbounded int -> click stepper (left half -, right half +).
+  Strings, dictionaries etc. are left to ConfigurationManager (F1). Every change is saved at once, also for mods whose
+  settings go through Config Tweaks.
 - **Scrolling**: wheel (camera zoom blocked meanwhile), drag anywhere, touch, native scrollbar whose arrows step one
   row.
 - **InputGuard**: while a value box has focus or a key capture runs, game actions and other mods' hotkeys are
@@ -58,7 +66,7 @@ ignore it.
 
 Files: `ModsTab.cs` (window integration, patches, popup), `Restarter.cs` and `Restart/` (the Restart button), `Lists.cs` (scrolling list builder), `ModCards.cs` (the
 Mods page), `Rows.cs` (setting rows, clicks, key capture), `Switches.cs` (plugin scan, switch file, dependencies),
-`SeeThrough.cs` (hidden backgrounds, below), `Dialog.cs` (Yes/No game dialog), `InputGuard.cs`. `PROTOTYPE.md` records how each piece was found live and every
+`SeeThrough.cs` (the eye), `Dialog.cs` (Yes/No game dialog), `InputGuard.cs`. `PROTOTYPE.md` records how each piece was found live and every
 gotcha (cached radio groups, offset colliders, hidden templates, NGUI wheel scale...).
 
 ## The Restart button
@@ -109,19 +117,6 @@ private void OnModEnable()  { enabled = true; harmony.PatchAll();     /* + redo 
 - Without both hooks, a switch always waits for the next launch. A plugin that's off at launch isn't loaded, so
   turning it on always needs a restart.
 - Implemented by GameHotkeys, FastWindows and SodDev.
-
-## See-through settings (for mod authors)
-A mod whose settings change what the game looks like can have both windows' backgrounds hidden while its settings popup is
-open, so the change shows as you drag: only the settings, the X and the scrollbar stay, without the game's usual dimming.
-Ask for it with a bool of this name on the `BaseUnityPlugin` class (constant, field or property, any visibility; found by
-name, like the hooks above):
-
-```csharp
-private const bool SeeThroughSettings = true;
-```
-
-It's read each time the popup opens, so a property can decide then. The player can't move meanwhile, and clicks don't
-reach the game. Used by GrassShader.
 
 ## ModSwitch (preloader patcher)
 Applies the Mods tab's on/off switches. BepInEx 5 can't unload a plugin and Wine locks a loaded DLL, so a switch
@@ -194,6 +189,4 @@ or `/mnt/shared/SoDOff/client-mods/SodDev/deploy.sh ModSettings ModSwitch` while
 
 ### Known gaps
 - Strings, dictionaries and other complex types are only editable in F1. Unbounded ints use the click stepper.
-- A dropdown opened near the bottom of the list can extend past the popup's frame. Open upward when there's no room
-  below.
 - The game's Hotkeys picture still shows default keys after a remap (see the hotkey conflicts item).

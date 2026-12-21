@@ -12,17 +12,17 @@ namespace SoDMods.ModSettings;
 /// </summary>
 internal static class Lists
 {
-    internal const int RowGap = 24;          // grid cell height (90) minus row height (66)
+    internal const float ColumnGap = 32;
     private const float ScrollBarRoom = 28;  // rows sit left of centre by half of this
     private const float ScrollBarInset = 26; // track inset from the list's top/bottom (arrows go there)
 
-    /// <summary>Creates an empty one-column scrolling list under <paramref name="parent"/>.</summary>
+    /// <summary>Creates an empty scrolling list under <paramref name="parent"/>. It fills up row by row.</summary>
     /// <param name="center">The Settings window's Anchor-Center (templates live under it).</param>
     /// <param name="size">Visible list area (clip region) in UI units.</param>
     /// <param name="panelDepth">Must sort above whatever window the list sits in.</param>
-    /// <param name="cellHeight">Row pitch (row height + <see cref="RowGap"/>); 0 keeps the Gameplay menu's 90.</param>
+    /// <param name="rowHeight">What a row's contents take, <paramref name="gap"/> what's between two rows.</param>
     public static UiSettingsMenu Create(Transform center, Transform parent, string name, Vector3 localPosition, Vector2 size, int panelDepth,
-                                        float cellHeight = 0)
+                                        float rowHeight, float gap, int columns = 1)
     {
         Transform template = center.Find("TabPageGameplay/UiSettingMenu");
         GameObject root = InstantiateInactive(template.gameObject, parent);
@@ -42,11 +42,10 @@ internal static class Lists
         KAUIMenuGrid grid = list.GetComponentInChildren<KAUIMenuGrid>(true);
         foreach (Transform c in grid.transform.Cast<Transform>().ToList())
             Object.DestroyImmediate(c.gameObject); // copied buttons; nothing has started yet
-        grid.maxPerLine = 1;
-        grid.cellWidth = size.x;
-        if (cellHeight > 0)
-            grid.cellHeight = cellHeight;
-        grid.transform.localPosition = new Vector3(-ScrollBarRoom / 2, size.y / 2 - (grid.cellHeight - RowGap) / 2 - 10, 0);
+        grid.maxPerLine = columns;
+        grid.cellWidth = columns == 1 ? size.x : RowWidth(menu) + ColumnGap;
+        grid.cellHeight = rowHeight + gap;
+        grid.transform.localPosition = new Vector3(-ScrollBarRoom / 2 - (columns - 1) * grid.cellWidth / 2, size.y / 2 - rowHeight / 2 - 10, 0);
 
         var scroll = list.GetComponent<KAUIDraggablePanel>();
         scroll.scrollWheelFactor = 800f; // this NGUI scales wheel input by the UI root's tiny world scale; 800 ~ one row per notch
@@ -56,8 +55,14 @@ internal static class Lists
         return menu;
     }
 
-    /// <summary>Width rows should be so they fit beside the scrollbar.</summary>
-    public static int RowWidth(UiSettingsMenu menu) => (int)(menu.GetComponent<UIPanel>().baseClipRegion.z - ScrollBarRoom - 20);
+    /// <summary>Width rows should be so their columns fit beside the scrollbar.</summary>
+    public static int RowWidth(UiSettingsMenu menu)
+    {
+        int columns = Columns(menu);
+        return (int)((menu.GetComponent<UIPanel>().baseClipRegion.z - ScrollBarRoom - 20 - (columns - 1) * ColumnGap) / columns);
+    }
+
+    public static int Columns(KAUIMenu menu) => menu.GetComponentInChildren<KAUIMenuGrid>(true).maxPerLine;
 
     /// <summary>A copied widget may be wearing its disabled tint (grey). Enabling restores UIWidget.pOrgColorTint, which
     /// isn't serialized, so the copy would keep the grey as its "real" colour; carry the template's real colours over.</summary>
@@ -95,6 +100,18 @@ internal static class Lists
             label.overflowMethod = UILabel.Overflow.ShrinkContent;
         }
         return button;
+    }
+
+    /// <summary>Call for anything added to a widget or window that's already awake. The game counts what uses each sprite
+    /// sheet and font, and unloads one when nothing does. Widgets count their parts when they wake up and take back
+    /// whatever they have when destroyed, so with uncounted parts the game's own windows end up without pictures.</summary>
+    public static void Count(GameObject part) => KAUI.UpdateReferences(part, add: true);
+
+    /// <summary>Destroys something that <see cref="Count"/> was called for and that no widget owns.</summary>
+    public static void Remove(GameObject part)
+    {
+        KAUI.UpdateReferences(part, add: false);
+        Object.DestroyImmediate(part);
     }
 
     /// <summary>Instantiates under an inactive holder so none of the copy's scripts Awake/Start until we're done editing it.</summary>

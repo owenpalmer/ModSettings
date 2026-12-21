@@ -17,9 +17,9 @@ namespace SoDMods.ModSettings;
 /// </summary>
 internal static class ModCards
 {
-    public const float CellHeight = 130; // card + gap: the list grid's cell height
     internal const float ButtonScale = 0.62f; // of the "Default" button, for Configure and Restart
-    private const float CardHeight = 116, Pad = 24;
+    internal const float CardHeight = 116, CardGap = -8; // the frame's art is ~9 smaller than its rect on every side
+    private const float Pad = 24;
     // The frame's gold line sits ~9 units inside its rect; text stays within these insets from the card's edge.
     private const float InsetTop = 16, InsetBottom = 18;
     private static readonly Color DescriptionColor = new(0.71f, 0.69f, 0.63f);
@@ -57,7 +57,6 @@ internal static class ModCards
         foreach (Switches.Mod mod in mods.Where(x => x.Guid != Plugin.Guid).OrderBy(x => x.Name))
             cards[mod] = AddCard(m, template, parts, mod);
         Refresh();
-        Rows.SetArrowStep(m);
     }
 
     /// <summary>Templates copied into every card.</summary>
@@ -93,6 +92,7 @@ internal static class ModCards
             frame.width = (int)w;
             frame.height = (int)CardHeight;
             frame.depth = 0;
+            Lists.Count(frame.gameObject);
         }
 
         // [checkbox] [title / description] [Configure], the controls centred vertically. Both labels hang from their
@@ -112,6 +112,7 @@ internal static class ModCards
         Place(description, new Vector3(textLeft, descriptionTop, 0), (int)(textRight - textLeft), (int)(descriptionTop - textBottom), 18, 2);
         description.supportEncoding = false;
         description.color = DescriptionColor;
+        Lists.Count(description.gameObject);
 
         if (parts.Check != null)
             AddCheckbox(m, card, parts.Check, mod, new Vector3(left + Pad + 12, controlsY, 0));
@@ -144,6 +145,7 @@ internal static class ModCards
         UISprite sprite = box.GetComponent<UISprite>();
         sprite.enabled = true;
         sprite.depth = 3;
+        Lists.Count(box);
         box.AddComponent<BoxCollider>().size = new Vector3(70, 60, 1);
         box.AddComponent<UIDragScrollView>().scrollView = m.GetComponent<KAUIDraggablePanel>();
         // Not a KAWidget, so NGUI's click goes straight to this listener (not the card).

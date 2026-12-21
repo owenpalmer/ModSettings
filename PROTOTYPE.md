@@ -174,3 +174,23 @@ register on rows. Fixes (now in `Lists.cs`):
   set because the Mod objects are rebuilt every time the page opens.
 - `play.sh` edits are safe while it runs (the editor replaces the file; bash keeps reading the old, deleted one),
   but they only apply from the next launch.
+
+## Step 9 — the big popup: two columns, the eye (works)
+- **Counting art**: the game counts what uses each sprite sheet and font (`AtlasManager`, `FontManager`) and unloads one at
+  zero. A KAWidget or KAUI counts its parts in `Awake` and takes back whatever it has *then* in `OnDestroy`. GOTCHA: parts
+  added in between (a card's frame, checkbox and description, a name label) were never counted, so every visit took some
+  away; swapping a sprite's `atlas` does the same to the new sheet. The number boxes brought `PfUiLogInAtlas` (16 uses) to
+  zero after a few popups, and the Graphics page's own dropdowns lost their frames until the next launch. `Lists.Count`
+  every part added to something awake; for a swap, `AtlasManager.RemoveReference` / `AddReference`. To check: compare
+  `AtlasManager.pAtlasData` / `FontManager.pFontData` counts before and after opening everything a few times.
+- **The dimming**: `KAUI.SetExclusive(ui, colour)` ignores the colour while that window is already exclusive;
+  `RemoveExclusive` first.
+- **Widget events, again** (see "Click flow"): the number box's `UIEventListener.onSelect` never fired either, so a typed
+  number only counted after Enter. `menu.pEvents.OnSelect` hears it.
+- `UiHotkeys.OnClick` handles its X and drops every other click, so the scrollbar's arrows did nothing in the popup.
+- **Closed dropdowns** still count towards what the list can scroll to (NGUI counts a clipped panel's whole area, whatever it
+  shows): switch their `UIPanel` off while they're closed.
+- **Config Tweaks**' entries (First Person) aren't BepInEx's: setting `BoxedValue` changes the mod's field but saves nothing.
+  `Rows.Set` saves the file for those.
+- The game has no eye picture, so `SeeThrough.DrawEye` draws one, from distances to its edges.
+- Testing key capture by faking `Input.GetKeyDown` reaches every mod, past InputGuard: First Person switched itself on.

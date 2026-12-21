@@ -48,8 +48,12 @@ internal static class ModsTab
         harmony.Patch(AccessTools.Method(typeof(UiOptions), nameof(UiOptions.OnClick)), postfix: Hook(nameof(OnClickPostfix)));
         harmony.Patch(AccessTools.Method(typeof(UiOptions), "ToggleSettingsTab"), postfix: Hook(nameof(TogglePostfix)));
         harmony.Patch(AccessTools.Method(typeof(UiHotkeys), nameof(UiHotkeys.SetVisibility)), postfix: Hook(nameof(ModalVisibilityPostfix)));
+        harmony.Patch(AccessTools.Method(typeof(UiHotkeys), nameof(UiHotkeys.OnClick)), postfix: Hook(nameof(ModalClickPostfix)));
         harmony.Patch(AccessTools.Method(typeof(KAUIMenu), nameof(KAUIMenu.OnClick), new[] { typeof(KAWidget) }),
                       postfix: new HarmonyMethod(typeof(Rows), nameof(Rows.OnMenuClickPostfix)));
+        harmony.Patch(AccessTools.Method(typeof(KAUIMenu), "ButtonClicked"), prefix: new HarmonyMethod(typeof(Rows), nameof(Rows.ArrowStepPrefix)));
+        harmony.Patch(AccessTools.Method(typeof(KAUIDropDownMenu), nameof(KAUIDropDownMenu.UpdateState)),
+                      postfix: new HarmonyMethod(typeof(Rows), nameof(Rows.DropdownPostfix)));
         harmony.Patch(AccessTools.Method(typeof(KAInput), nameof(KAInput.GetAxis), new[] { typeof(string) }), prefix: Hook(nameof(CameraZoomPrefix)));
         InputGuard.Install(harmony);
         return $"Mod Settings installed (rebuilt in {windows} open Settings window(s))";
@@ -93,7 +97,14 @@ internal static class ModsTab
             return;
         __instance.gameObject.SetActive(false);
         if (__instance.GetComponentInParent<UiOptions>(true) is { } ui)
-            SeeThrough.Set(ui, __instance.transform, false);
+            SeeThrough.Hide(ui, __instance.transform, false);
+    }
+
+    // UiHotkeys only cares about its X, so the scrollbar's arrows wouldn't hear of their clicks.
+    private static void ModalClickPostfix(UiHotkeys __instance, KAWidget inWidget)
+    {
+        if (__instance.name == ModalName && inWidget is KAScrollButton)
+            inWidget.OnClick();
     }
 
     // ------------------------------------------------------------------ building
@@ -126,11 +137,11 @@ internal static class ModsTab
         // Each tab caches its radio-group siblings on first use; reset so they all include ours.
         foreach (KAToggleButton t in tabs.GetComponentsInChildren<KAToggleButton>(true))
             Traverse.Create(t).Field("mToggleButtons").SetValue(null);
-        // The page and the settings modal are built on the tab's first click (BuildPage): most opens never show them,
-        // and building them costs ~25 ms of every open otherwise.
+        // The page is built on the tab's first click (BuildPage), the settings popup on Configure: most opens never show
+        // them, and building them costs ~25 ms of every open otherwise.
     }
 
-    /// <summary>The Mods page (cards + status line) and the settings modal, unless this window has them already.</summary>
+    /// <summary>The Mods page (cards + status line), unless this window has it already.</summary>
     private static void BuildPage(UiOptions ui)
     {
         Transform center = ui.transform.Find("Anchor-Center");
@@ -143,10 +154,10 @@ internal static class ModsTab
         page.SetActive(false);
         Vector3 area = gameplay.Find("UiSettingMenu").localPosition;
         var size = new Vector2(600, 434);
-        Lists.Create(center, page.transform, "UiModsMenu", area + new Vector3(0, BarHeight / 2, 0), size - new Vector2(0, BarHeight), 51, ModCards.CellHeight);
+        Lists.Create(center, page.transform, "UiModsMenu", area + new Vector3(0, BarHeight / 2, 0), size - new Vector2(0, BarHeight), 51,
+                     ModCards.CardHeight, ModCards.CardGap);
         BuildStatusBar(center, page.transform, new Vector2(area.x - size.x / 2, area.x + size.x / 2), area.y - size.y / 2 + BarHeight / 2);
-
-        BuildModal(ui, center);
+        Lists.Count(page);
     }
 
     /// <summary>[which changes wait for a restart ........ (Restart)] under the Mods list. The button is a copy of the
@@ -178,19 +189,38 @@ internal static class ModsTab
         status.transform.localPosition = new Vector3(xRange.x + 20, y, 0);
     }
 
-    /// <summary>A copy of the Hotkeys popup with the keyboard picture removed and a scrolling list instead.</summary>
-    private static void BuildModal(UiOptions ui, Transform center)
+    /// <summary>A mod's settings popup: a copy of the Hotkeys popup, enlarged to nearly the whole screen, with a two-column
+    /// scrolling list instead of the keyboard picture. Inactive.</summary>
+    private static UiHotkeys BuildModal(UiOptions ui, string mod)
     {
-        Transform hotkeys = ui.transform.Find("PfUiHotKeysPopUp");
-        GameObject modal = Lists.InstantiateInactive(hotkeys.gameObject, ui.transform);
+        GameObject modal = Lists.InstantiateInactive(ui.transform.Find("PfUiHotKeysPopUp").gameObject, ui.transform);
         modal.name = ModalName;
         Transform content = modal.transform.Find("Anchor-Center");
         foreach (Transform child in content.Cast<Transform>().Where(c => c.name.StartsWith("Grp")).ToArray())
             Object.DestroyImmediate(child.gameObject); // keyboard rows, numpad, arrows, legend
 
-        int depth = modal.GetComponent<UIPanel>().depth + 1;
-        Lists.Create(center, content, "UiModSettingsMenu", new Vector3(0, -22, 0), new Vector2(820, 430), depth);
-        // the modal stays inactive until a mod is clicked
+        // The screen is 768 units high, and as wide as its shape makes it (1024 for 4:3, 1365 for 16:9).
+        Camera camera = NGUITools.FindCameraForLayer(ui.gameObject.layer);
+        float screen = ui.transform.InverseTransformPoint(camera.ViewportToWorldPoint(Vector3.one)).x
+                       - ui.transform.InverseTransformPoint(camera.ViewportToWorldPoint(Vector3.zero)).x;
+        var original = new Vector2(960, 580);
+        Vector2 size = new(Mathf.Min(1150, screen - 70), 704), more = size - original;
+        foreach (UIWidget part in content.Find("DBBacking").GetComponentsInChildren<UIWidget>(true)) // three frames in each other
+        {
+            part.width += (int)more.x;
+            part.height += (int)more.y;
+        }
+        Transform close = content.Find("BtnClose"), title = content.Find("TxtHeading");
+        close.localPosition += (Vector3)more / 2;
+        title.localPosition += new Vector3(0, more.y / 2);
+
+        var popup = modal.GetComponent<UiHotkeys>();
+        SeeThrough.AddEye(ui, popup, new Vector3(-close.localPosition.x, close.localPosition.y), mod);
+        // the innermost frame: 48 narrower than the popup, 80 lower, 7 below its middle
+        Lists.Create(ui.transform.Find("Anchor-Center"), content, "UiModSettingsMenu", new Vector3(0, -7, 0), size - new Vector2(48 + 56, 80 + 36),
+                     modal.GetComponent<UIPanel>().depth + 1, Rows.Height, Rows.Gap, columns: 2);
+        Lists.Count(modal);
+        return popup;
     }
 
     // ------------------------------------------------------------------ showing
@@ -213,20 +243,14 @@ internal static class ModsTab
 
     internal static void OpenModal(UiOptions ui, PluginInfo plugin)
     {
-        Transform modal = ui.transform.Find(ModalName);
-        if (modal == null)
-            return;
-        modal.gameObject.SetActive(true);
-        var popup = modal.GetComponent<UiHotkeys>();
+        if (ui.transform.Find(ModalName) is { } previous)
+            Lists.Remove(previous.gameObject);
+        UiHotkeys popup = BuildModal(ui, plugin.Metadata.GUID);
+        popup.gameObject.SetActive(true);
         popup.SetVisibility(true);
-        bool seeThrough = SeeThrough.Wanted(plugin);
-        if (seeThrough)
-            KAUI.SetExclusive(popup, SeeThrough.ClearMask);
-        else
-            KAUI.SetExclusive(popup);
-        modal.Find("Anchor-Center/TxtHeading")?.GetComponent<KAWidget>()?.SetText(plugin.Metadata.Name);
-        Rows.PopulateSettings(modal.GetComponentInChildren<UiSettingsMenu>(true), ui.transform.Find("Anchor-Center"), plugin);
-        SeeThrough.Set(ui, modal, seeThrough); // last: the rows are copies of the Settings window's widgets
+        popup.transform.Find("Anchor-Center/TxtHeading")?.GetComponent<KAWidget>()?.SetText(plugin.Metadata.Name);
+        Rows.PopulateSettings(popup.GetComponentInChildren<UiSettingsMenu>(true), ui.transform.Find("Anchor-Center"), plugin);
+        SeeThrough.Apply(ui, popup, plugin.Metadata.GUID); // last: the rows are copies of the Settings window's widgets
     }
 
     /// <summary>Hides the settings popup, if it's open, and shows what it hid.</summary>
@@ -252,16 +276,10 @@ internal static class ModsTab
         Transform center = ui.transform.Find("Anchor-Center");
         Transform page = center.Find(PageName);
         bool showing = page != null && page.gameObject.activeSelf;
-        SeeThrough.Set(ui, null, false);
+        SeeThrough.Hide(ui, null, false);
         foreach (Transform t in new[] { center.Find("Tabs/" + TabName), page, ui.transform.Find(ModalName) })
-        {
-            if (t == null)
-                continue;
-            // Detach first: Destroy is deferred, and siblings shouldn't find it in the meantime.
-            t.SetParent(null, false);
-            t.gameObject.SetActive(false);
-            Object.Destroy(t.gameObject);
-        }
+            if (t != null)
+                Lists.Remove(t.gameObject);
         return showing;
     }
 
