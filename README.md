@@ -54,7 +54,7 @@ ignore it.
 
 Files: `ModsTab.cs` (window integration, patches, popup), `Lists.cs` (scrolling list builder), `ModCards.cs` (the
 Mods page), `Rows.cs` (setting rows, clicks, key capture), `Switches.cs` (plugin scan, switch file, dependencies),
-`Dialog.cs` (Yes/No game dialog), `InputGuard.cs`. `PROTOTYPE.md` records how each piece was found live and every
+`SeeThrough.cs` (hidden backgrounds, below), `Dialog.cs` (Yes/No game dialog), `InputGuard.cs`. `PROTOTYPE.md` records how each piece was found live and every
 gotcha (cached radio groups, offset colliders, hidden templates, NGUI wheel scale...).
 
 ## Runtime switch hooks (for mod authors)
@@ -75,6 +75,19 @@ private void OnModEnable()  { enabled = true; harmony.PatchAll();     /* + redo 
 - Without both hooks, a switch always waits for the next launch. A plugin that's off at launch isn't loaded, so
   turning it on always needs a restart.
 - Implemented by GameHotkeys, FastWindows and SodDev.
+
+## See-through settings (for mod authors)
+A mod whose settings change what the game looks like can have both windows' backgrounds hidden while its settings popup is
+open, so the change shows as you drag: only the settings, the X and the scrollbar stay, without the game's usual dimming.
+Ask for it with a bool of this name on the `BaseUnityPlugin` class (constant, field or property, any visibility; found by
+name, like the hooks above):
+
+```csharp
+private const bool SeeThroughSettings = true;
+```
+
+It's read each time the popup opens, so a property can decide then. The player can't move meanwhile, and clicks don't
+reach the game. Used by GrassShader.
 
 ## ModSwitch (preloader patcher)
 Applies the Mods tab's on/off switches. BepInEx 5 can't unload a plugin and Wine locks a loaded DLL, so a switch

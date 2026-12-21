@@ -53,7 +53,11 @@ internal static class ModsTab
 
     private static HarmonyMethod Hook(string name) => new(typeof(ModsTab), name);
 
-    private static void InitPostfix(UiOptions __instance) => Guard(() => Build(__instance));
+    private static void InitPostfix(UiOptions __instance) => Guard(() =>
+    {
+        CloseModal(__instance); // FastWindows shows the same window again, which may have been closed under an open popup
+        Build(__instance);
+    });
 
     // Postfix, not prefix: the game's handler calls base.OnClick, which is what makes the toggle check itself.
     private static void OnClickPostfix(UiOptions __instance, KAWidget inWidget)
@@ -73,8 +77,11 @@ internal static class ModsTab
     // reach our list (a separate KAUI), so deactivate the whole modal when it's hidden.
     private static void ModalVisibilityPostfix(UiHotkeys __instance, bool inVisible)
     {
-        if (__instance.name == ModalName && !inVisible)
-            __instance.gameObject.SetActive(false);
+        if (__instance.name != ModalName || inVisible)
+            return;
+        __instance.gameObject.SetActive(false);
+        if (__instance.GetComponentInParent<UiOptions>(true) is { } ui)
+            SeeThrough.Set(ui, __instance.transform, false);
     }
 
     // ------------------------------------------------------------------ building
@@ -177,9 +184,22 @@ internal static class ModsTab
         modal.gameObject.SetActive(true);
         var popup = modal.GetComponent<UiHotkeys>();
         popup.SetVisibility(true);
-        KAUI.SetExclusive(popup);
+        bool seeThrough = SeeThrough.Wanted(plugin);
+        if (seeThrough)
+            KAUI.SetExclusive(popup, SeeThrough.ClearMask);
+        else
+            KAUI.SetExclusive(popup);
         modal.Find("Anchor-Center/TxtHeading")?.GetComponent<KAWidget>()?.SetText(plugin.Metadata.Name);
         Rows.PopulateSettings(modal.GetComponentInChildren<UiSettingsMenu>(true), ui.transform.Find("Anchor-Center"), plugin);
+        SeeThrough.Set(ui, modal, seeThrough); // last: the rows are copies of the Settings window's widgets
+    }
+
+    /// <summary>Hides the settings popup, if it's open, and shows what it hid.</summary>
+    private static void CloseModal(UiOptions ui)
+    {
+        Transform modal = ui.transform.Find(ModalName);
+        if (modal != null && modal.gameObject.activeSelf)
+            modal.GetComponent<UiHotkeys>().SetVisibility(false); // ModalVisibilityPostfix does the rest
     }
 
     // While our page or modal is up, the mouse wheel scrolls the list instead of zooming the camera.
@@ -197,6 +217,7 @@ internal static class ModsTab
         Transform center = ui.transform.Find("Anchor-Center");
         Transform page = center.Find(PageName);
         bool showing = page != null && page.gameObject.activeSelf;
+        SeeThrough.Set(ui, null, false);
         foreach (Transform t in new[] { center.Find("Tabs/" + TabName), page, ui.transform.Find(ModalName) })
         {
             if (t == null)
