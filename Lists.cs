@@ -72,12 +72,16 @@ internal static class Lists
         }
     }
 
-    /// <summary>A copy of one of the game's text buttons (a KAWidget with a "Label") saying something else. Inactive.</summary>
+    /// <summary>A copy of one of the game's text buttons (a KAWidget with a "Label") saying something else, enabled whatever
+    /// the template's state. Its object is inactive.</summary>
     public static GameObject CopyButton(Transform template, Transform parent, string name, string text, Vector3 position, float scale)
     {
         GameObject button = InstantiateInactive(template.gameObject, parent);
         button.name = name;
         CopyRealColors(template, button.transform);
+        // The template may be greyed out ("Default" is while the graphics settings are the defaults), and the copy would
+        // start out that way too. Its Start applies this state.
+        Traverse.Create(button.GetComponent<KAWidget>()).Field("_State").SetValue(KAUIState.INTERACTIVE);
         button.transform.localPosition = position;
         button.transform.localScale = new Vector3(scale, scale, 1);
         UILabel label = button.transform.Find("Label")?.GetComponent<UILabel>();

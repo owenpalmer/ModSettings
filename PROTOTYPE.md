@@ -161,6 +161,9 @@ register on rows. Fixes (now in `Lists.cs`):
     appears: 10 of 29 froze; 0.3 s later: 2 of 28; ordinary launches: 0 of 12. Who asks for the focus made no
     difference. Untested idea: a window that never takes the focus (`WS_EX_NOACTIVATE`, `SW_SHOWNOACTIVATE`), so the game
     gets it from nothing, as in an ordinary launch; on Windows the new game might then open behind other windows.
+  - GOTCHA: a copied widget keeps the template's state. The Graphics "Default" button is disabled while the graphics
+    settings are the defaults, so the Restart button came out grey and dead for those players; `Lists.CopyButton` sets
+    `_State` back to `INTERACTIVE`.
   - To see what's on screen when: poll `xprop -root _NET_CLIENT_LIST_STACKING` and `xwininfo`; `ffmpeg -f x11grab
     -window_id` photographs one window, the small one too.
 - **Other mods' tabs**: a `KAToggleButton` calls `OnChecked` when it's unchecked too, and UIExpansionLibrary shows its
