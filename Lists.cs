@@ -16,13 +16,13 @@ internal static class Lists
     private const float ScrollBarRoom = 28;  // rows sit left of centre by half of this
     private const float ScrollBarInset = 26; // track inset from the list's top/bottom (arrows go there)
 
-    /// <summary>Creates an empty scrolling list under <paramref name="parent"/>. It fills up row by row.</summary>
+    /// <summary>Creates an empty scrolling list under <paramref name="parent"/>. It fills up row by row; whoever fills it calls
+    /// <see cref="SetRows"/> first.</summary>
     /// <param name="center">The Settings window's Anchor-Center (templates live under it).</param>
     /// <param name="size">Visible list area (clip region) in UI units.</param>
     /// <param name="panelDepth">Must sort above whatever window the list sits in.</param>
-    /// <param name="rowHeight">What a row's contents take, <paramref name="gap"/> what's between two rows.</param>
     public static UiSettingsMenu Create(Transform center, Transform parent, string name, Vector3 localPosition, Vector2 size, int panelDepth,
-                                        float rowHeight, float gap, int columns = 1)
+                                        int columns = 1)
     {
         Transform template = center.Find("TabPageGameplay/UiSettingMenu");
         GameObject root = InstantiateInactive(template.gameObject, parent);
@@ -44,8 +44,7 @@ internal static class Lists
             Object.DestroyImmediate(c.gameObject); // copied buttons; nothing has started yet
         grid.maxPerLine = columns;
         grid.cellWidth = columns == 1 ? size.x : RowWidth(menu) + ColumnGap;
-        grid.cellHeight = rowHeight + gap;
-        grid.transform.localPosition = new Vector3(-ScrollBarRoom / 2 - (columns - 1) * grid.cellWidth / 2, size.y / 2 - rowHeight / 2 - 10, 0);
+        grid.transform.localPosition = new Vector3(-ScrollBarRoom / 2 - (columns - 1) * grid.cellWidth / 2, 0, 0);
 
         var scroll = list.GetComponent<KAUIDraggablePanel>();
         scroll.scrollWheelFactor = 800f; // this NGUI scales wheel input by the UI root's tiny world scale; 800 ~ one row per notch
@@ -53,6 +52,16 @@ internal static class Lists
         AddScrollBar(center, root.transform, list, scroll, size, panelDepth + 1);
         root.SetActive(true);
         return menu;
+    }
+
+    /// <summary>Sets how high the rows are and how far apart.</summary>
+    public static void SetRows(UiSettingsMenu menu, float height, float gap)
+    {
+        KAUIMenuGrid grid = menu.GetComponentInChildren<KAUIMenuGrid>(true);
+        grid.cellHeight = height + gap;
+        Vector3 first = grid.transform.localPosition; // the first row's middle
+        first.y = menu.GetComponent<UIPanel>().baseClipRegion.w / 2 - height / 2 - 10;
+        grid.transform.localPosition = first;
     }
 
     /// <summary>Width rows should be so their columns fit beside the scrollbar.</summary>

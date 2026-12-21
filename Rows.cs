@@ -26,7 +26,7 @@ internal static class Rows
     internal static readonly Color DisabledColor = new(0.6f, 0.6f, 0.6f);
 
     // A row: [name ..... control], the control in the right part of the row whatever its type, so columns line up.
-    internal const float Height = 52, Gap = 14;
+    private const float Height = 52, Gap = 14;
     private const float Pad = 8, NameShare = 0.44f; // of the row's width
     private const float DropdownHeight = 42;
 
@@ -65,6 +65,7 @@ internal static class Rows
         Transform dropdownTemplate = center.Find("TabPageAudioVisual/PfUiGraphicSettings/GraphicsGroupTemplate");
         Transform optionTemplate = center.Find("TabPageAudioVisual/PfUiGraphicSettings/OptionTemplate");
         m.ClearItems();
+        Lists.SetRows(m, Height, Gap);
         settingRows.Clear();
         settingsMenu = m;
         capturing = null;

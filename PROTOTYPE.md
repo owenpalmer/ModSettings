@@ -194,3 +194,12 @@ register on rows. Fixes (now in `Lists.cs`):
   `Rows.Set` saves the file for those.
 - The game has no eye picture, so `SeeThrough.DrawEye` draws one, from distances to its edges.
 - Testing key capture by faking `Input.GetKeyDown` reaches every mod, past InputGuard: First Person switched itself on.
+
+## Step 10 — one-line cards (works)
+- **Low frames**: a sliced sprite's corners keep their size, and the panel frame's take 56 of its height, so on a 60-high
+  card they met in a point at each end. Its transform is scaled to 0.6 and its size divided by that: small corners, same
+  place.
+- **Low buttons**: `UIWidget.height` does nothing, without a word, when `keepAspectRatio` is `BasedOnWidth`. The metal rim
+  around the "Default" button (its `Frame` child) is like that, so only the face got lower. Set it to `Free` first.
+- **Centring**: the frame's gold lines aren't centred in its rect (their middle is 5.6 above the rect's, 3.7 on a low card).
+  To measure, photograph the UI enlarged without touching the window: `ScreenCapture.CaptureScreenshot(path, 3)`.

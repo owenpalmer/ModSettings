@@ -1,8 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using BepInEx.Bootstrap;
-using BepInEx.Configuration;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
@@ -24,7 +22,6 @@ internal static class SeeThrough
     private const string EyeName = "BtnSeeThrough";
     private const int EyeSize = 128;
 
-    private static ConfigEntry<string> saved;
     private static Texture2D open, crossed;
 
     /// <summary>Adds the eye to a new popup.</summary>
@@ -59,7 +56,7 @@ internal static class SeeThrough
             List<string> hidden = HiddenFor();
             if (!hidden.Remove(mod))
                 hidden.Add(mod);
-            saved.Value = string.Join(",", hidden.ToArray()); // BepInEx writes the file on every change
+            Settings.HiddenBackgrounds.Value = string.Join(",", hidden.ToArray()); // BepInEx writes the file on every change
             Apply(ui, popup, mod);
         });
     }
@@ -76,12 +73,8 @@ internal static class SeeThrough
     }
 
     /// <summary>GUIDs of the mods whose popup has its background hidden.</summary>
-    private static List<string> HiddenFor()
-    {
-        saved ??= Chainloader.PluginInfos[Plugin.Guid].Instance.Config.Bind("Settings popups", "Background hidden for", "",
-            "The mods (GUIDs, comma-separated) whose settings popup shows the game behind it: the eye in the popup's corner.");
-        return saved.Value.Split(',').Select(s => s.Trim()).Where(s => s != "").ToList();
-    }
+    private static List<string> HiddenFor() =>
+        Settings.HiddenBackgrounds.Value.Split(',').Select(s => s.Trim()).Where(s => s != "").ToList();
 
     /// <summary>Hides or shows the Settings window behind the popup, and the popup's own background.</summary>
     public static void Hide(UiOptions ui, Transform popup, bool on)

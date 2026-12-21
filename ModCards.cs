@@ -10,15 +10,20 @@ namespace SoDMods.ModSettings;
 /// <summary>
 /// The Mods page: one card per plugin (loaded, switched off, or not loaded), framed like the Audio/Visual page's
 /// panels:
+///   [on/off]  [Name  vX  status]     (Configure)
+/// or, with the Compact view setting off:
 ///   [on/off]  [Name  vX  status]
 ///             [description]          (Configure)
+/// Our own card has no on/off: this tab is what turns mods back on.
 /// A checkbox click takes effect at once: it's saved for the next launch (ModSwitch) and mods with runtime hooks
 /// switch right away; the line under the list says which changes wait for a restart, with a button that does it.
 /// </summary>
 internal static class ModCards
 {
-    internal const float ButtonScale = 0.62f; // of the "Default" button, for Configure and Restart
-    internal const float CardHeight = 116, CardGap = -8; // the frame's art is ~9 smaller than its rect on every side
+    internal const float ButtonScale = 0.62f, CompactButtonScale = 0.56f; // of the "Default" button, for Configure and Restart
+    private const float FullHeight = 116, CompactHeight = 60;
+    private const float FullGap = -8, CompactGap = -6; // the frame's art is ~9 smaller than its rect on every side
+    private const float CompactArt = 0.6f; // the frame's size: its corners take 56, and would meet in a point on a low card
     private const float Pad = 24;
     // The frame's gold line sits ~9 units inside its rect; text stays within these insets from the card's edge.
     private const float InsetTop = 16, InsetBottom = 18;
@@ -34,10 +39,16 @@ internal static class ModCards
     private static UILabel status;
     private static GameObject restartButton;
     private static Color textColor = Color.white;
+    private static bool compact; // the view the cards are built for
+
+    /// <summary>Whether the view was changed since the cards were built.</summary>
+    public static bool Outdated => compact != Settings.CompactView.Value;
 
     public static void Populate(UiSettingsMenu m, Transform center, UILabel statusLabel, GameObject restart)
     {
         m.ClearItems();
+        compact = Settings.CompactView.Value;
+        Lists.SetRows(m, compact ? CompactHeight : FullHeight, compact ? CompactGap : FullGap);
         cards.Clear();
         configureButtons.Clear();
         Menu = m;
@@ -54,7 +65,7 @@ internal static class ModCards
         };
 
         mods = Switches.Scan();
-        foreach (Switches.Mod mod in mods.Where(x => x.Guid != Plugin.Guid).OrderBy(x => x.Name))
+        foreach (Switches.Mod mod in mods.OrderBy(x => x.Name))
             cards[mod] = AddCard(m, template, parts, mod);
         Refresh();
     }
@@ -70,7 +81,8 @@ internal static class ModCards
     private static KAWidget AddCard(UiSettingsMenu m, KAWidget template, Parts parts, Switches.Mod mod)
     {
         KAWidget card = Rows.AddButton(m, template, "Mod_" + mod.Guid, mod.Name);
-        float w = Lists.RowWidth(m), top = CardHeight / 2, left = -w / 2;
+        float w = Lists.RowWidth(m), height = compact ? CompactHeight : FullHeight, top = height / 2, left = -w / 2;
+        float art = compact ? CompactArt : 1;
         // The card itself isn't a button: no button look, hover or press effects. Its collider stays, for dragging.
         card.transform.Find("Background")?.gameObject.SetActive(false);
         card._HoverInfo = new KASkinInfo();
@@ -79,7 +91,7 @@ internal static class ModCards
             button._PressInfo = new KASkinInfo();
             button._ClickInfo = new KASkinInfo();
         }
-        card.GetComponent<BoxCollider>().size = new Vector3(w, CardHeight, 1);
+        card.GetComponent<BoxCollider>().size = new Vector3(w, height, 1);
 
         if (parts.Frame != null)
         {
@@ -88,43 +100,48 @@ internal static class ModCards
             frame.gameObject.SetActive(true);
             frame.enabled = true; // template widgets are hidden by disabling them
             frame.transform.localPosition = Vector3.zero;
-            frame.transform.localScale = Vector3.one;
-            frame.width = (int)w;
-            frame.height = (int)CardHeight;
+            frame.transform.localScale = new Vector3(art, art, 1);
+            frame.width = (int)(w / art);
+            frame.height = (int)(height / art);
             frame.depth = 0;
             Lists.Count(frame.gameObject);
         }
 
-        // [checkbox] [title / description] [Configure], the controls centred vertically. Both labels hang from their
-        // top edge in a fixed box and shrink to fit it, so text never leaves the frame.
-        const float titleHeight = 30, gap = 4, checkSpace = 42, buttonHalfWidth = 54;
-        const float controlsY = 5; // the frame's visual centre: its bottom edge is thicker than its top
+        // [checkbox] [title / description] [Configure], centred vertically. The labels shrink to fit a fixed box, so text
+        // never leaves the frame.
+        const float titleHeight = 30, gap = 4, checkSpace = 42;
+        float middle = compact ? 3.7f : 5.6f; // between the frame's gold lines (its art has more shadow below than above)
         bool configurable = parts.Button != null && HasSettings(mod);
-        float buttonX = w / 2 - 20 - buttonHalfWidth;
+        float buttonHalfWidth = compact ? 49 : 54, buttonX = w / 2 - (compact ? 15 : 20) - buttonHalfWidth;
         float textLeft = left + Pad + checkSpace, textRight = configurable ? buttonX - buttonHalfWidth - 14 : w / 2 - Pad;
-        float textTop = top - InsetTop, textBottom = -top + InsetBottom, descriptionTop = textTop - titleHeight - gap;
+        int textWidth = (int)(textRight - textLeft);
         UILabel title = card.transform.Find("Label").GetComponent<UILabel>();
-        Place(title, new Vector3(textLeft, textTop, 0), (int)(textRight - textLeft), (int)titleHeight, 24, 1);
         title.supportEncoding = true; // version and status are coloured inline
+        if (compact)
+            Place(title, UIWidget.Pivot.Left, new Vector3(textLeft, middle - 0.7f, 0), textWidth, (int)titleHeight, 24, 1);
+        else
+        {
+            float titleTop = top - InsetTop, descriptionTop = titleTop - titleHeight - gap, bottom = -top + InsetBottom;
+            Place(title, UIWidget.Pivot.TopLeft, new Vector3(textLeft, titleTop, 0), textWidth, (int)titleHeight, 24, 1);
+            UILabel description = Object.Instantiate(title.gameObject, card.transform).GetComponent<UILabel>();
+            description.name = "Description";
+            Place(description, UIWidget.Pivot.TopLeft, new Vector3(textLeft, descriptionTop, 0), textWidth, (int)(descriptionTop - bottom), 18, 2);
+            description.supportEncoding = false;
+            description.color = DescriptionColor;
+            Lists.Count(description.gameObject);
+        }
 
-        UILabel description = Object.Instantiate(title.gameObject, card.transform).GetComponent<UILabel>();
-        description.name = "Description";
-        Place(description, new Vector3(textLeft, descriptionTop, 0), (int)(textRight - textLeft), (int)(descriptionTop - textBottom), 18, 2);
-        description.supportEncoding = false;
-        description.color = DescriptionColor;
-        Lists.Count(description.gameObject);
-
-        if (parts.Check != null)
-            AddCheckbox(m, card, parts.Check, mod, new Vector3(left + Pad + 12, controlsY, 0));
+        if (parts.Check != null && mod.Guid != Plugin.Guid)
+            AddCheckbox(m, card, parts.Check, mod, new Vector3(left + Pad + 12, middle, 0), compact ? CompactHeight + CompactGap : 60);
         if (configurable)
-            AddConfigure(m, card, parts.Button, mod, new Vector3(buttonX, controlsY, 0));
+            AddConfigure(m, card, parts.Button, mod, new Vector3(buttonX, middle, 0));
         return card;
     }
 
-    /// <summary>Positions a label by its top-left corner.</summary>
-    private static void Place(UILabel label, Vector3 position, int width, int height, int fontSize, int lines)
+    /// <summary>Positions a label by its left edge (<see cref="UIWidget.Pivot.Left"/>) or its top-left corner.</summary>
+    private static void Place(UILabel label, UIWidget.Pivot pivot, Vector3 position, int width, int height, int fontSize, int lines)
     {
-        label.pivot = UIWidget.Pivot.TopLeft;
+        label.pivot = pivot;
         label.alignment = NGUIText.Alignment.Left;
         label.overflowMethod = UILabel.Overflow.ShrinkContent;
         label.maxLineCount = lines;
@@ -135,7 +152,7 @@ internal static class ModCards
         label.transform.localPosition = position;
     }
 
-    private static void AddCheckbox(UiSettingsMenu m, KAWidget card, Transform template, Switches.Mod mod, Vector3 position)
+    private static void AddCheckbox(UiSettingsMenu m, KAWidget card, Transform template, Switches.Mod mod, Vector3 position, float height)
     {
         GameObject box = Object.Instantiate(template.gameObject, card.transform);
         box.name = "Switch";
@@ -146,7 +163,7 @@ internal static class ModCards
         sprite.enabled = true;
         sprite.depth = 3;
         Lists.Count(box);
-        box.AddComponent<BoxCollider>().size = new Vector3(70, 60, 1);
+        box.AddComponent<BoxCollider>().size = new Vector3(70, height, 1);
         box.AddComponent<UIDragScrollView>().scrollView = m.GetComponent<KAUIDraggablePanel>();
         // Not a KAWidget, so NGUI's click goes straight to this listener (not the card).
         UIEventListener.Get(box).onClick += _ => ModsTab.Guard(() => OnSwitchClicked(mod));
@@ -156,7 +173,19 @@ internal static class ModCards
     /// reach the list's KAUIMenu.OnClick (see <see cref="OnClick"/>).</summary>
     private static void AddConfigure(UiSettingsMenu m, KAWidget card, Transform template, Switches.Mod mod, Vector3 position)
     {
-        GameObject button = Lists.CopyButton(template, card.transform, "BtnConfigure", "Configure", position, ButtonScale);
+        float scale = compact ? CompactButtonScale : ButtonScale;
+        position.y += scale * 0.6f; // the rim is that much off its middle
+        GameObject button = Lists.CopyButton(template, card.transform, "BtnConfigure", "Configure", position, scale);
+        if (compact)
+        {
+            // Lower, with its text as readable as before: the face and the metal rim around it, whose height is otherwise
+            // tied to its width. 10 is as far as the rim's corners allow.
+            foreach (UISprite part in button.GetComponentsInChildren<UISprite>(true))
+            {
+                part.keepAspectRatio = UIWidget.AspectRatioSource.Free;
+                part.height -= 10;
+            }
+        }
         button.AddComponent<UIDragScrollView>().scrollView = m.GetComponent<KAUIDraggablePanel>();
         button.SetActive(true);
         configureButtons[button.GetComponent<KAWidget>()] = mod;

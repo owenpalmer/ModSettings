@@ -1,6 +1,7 @@
 using System;
 using System.Linq;
 using BepInEx;
+using BepInEx.Configuration;
 using BepInEx.Logging;
 using HarmonyLib;
 using UnityEngine;
@@ -28,8 +29,9 @@ internal static class ModsTab
     internal static readonly ManualLogSource Log = BepInEx.Logging.Logger.CreateLogSource("ModSettings");
 
     /// <summary>(Re)installs patches and rebuilds the UI in any open Settings window. Safe to call repeatedly (hot reload).</summary>
-    public static string Install()
+    public static string Install(ConfigFile config)
     {
+        Settings.Bind(config);
         var harmony = new Harmony(Plugin.Guid);
         harmony.UnpatchSelf();
 
@@ -96,8 +98,10 @@ internal static class ModsTab
         if (__instance.name != ModalName || inVisible)
             return;
         __instance.gameObject.SetActive(false);
-        if (__instance.GetComponentInParent<UiOptions>(true) is { } ui)
-            SeeThrough.Hide(ui, __instance.transform, false);
+        if (__instance.GetComponentInParent<UiOptions>(true) is not { } ui)
+            return;
+        SeeThrough.Hide(ui, __instance.transform, false);
+        Guard(() => PopulatePage(ui, onlyIfOutdated: true)); // the popup may have been our own
     }
 
     // UiHotkeys only cares about its X, so the scrollbar's arrows wouldn't hear of their clicks.
@@ -154,8 +158,7 @@ internal static class ModsTab
         page.SetActive(false);
         Vector3 area = gameplay.Find("UiSettingMenu").localPosition;
         var size = new Vector2(600, 434);
-        Lists.Create(center, page.transform, "UiModsMenu", area + new Vector3(0, BarHeight / 2, 0), size - new Vector2(0, BarHeight), 51,
-                     ModCards.CardHeight, ModCards.CardGap);
+        Lists.Create(center, page.transform, "UiModsMenu", area + new Vector3(0, BarHeight / 2, 0), size - new Vector2(0, BarHeight), 51);
         BuildStatusBar(center, page.transform, new Vector2(area.x - size.x / 2, area.x + size.x / 2), area.y - size.y / 2 + BarHeight / 2);
         Lists.Count(page);
     }
@@ -218,7 +221,7 @@ internal static class ModsTab
         SeeThrough.AddEye(ui, popup, new Vector3(-close.localPosition.x, close.localPosition.y), mod);
         // the innermost frame: 48 narrower than the popup, 80 lower, 7 below its middle
         Lists.Create(ui.transform.Find("Anchor-Center"), content, "UiModSettingsMenu", new Vector3(0, -7, 0), size - new Vector2(48 + 56, 80 + 36),
-                     modal.GetComponent<UIPanel>().depth + 1, Rows.Height, Rows.Gap, columns: 2);
+                     modal.GetComponent<UIPanel>().depth + 1, columns: 2);
         Lists.Count(modal);
         return popup;
     }
@@ -237,6 +240,15 @@ internal static class ModsTab
         foreach (Transform other in center)
             if (other.name.StartsWith("TabPage")) // the game's three and any other mod's
                 other.gameObject.SetActive(other == page);
+        PopulatePage(ui);
+    }
+
+    /// <summary>Fills the Mods page, if it's on screen.</summary>
+    private static void PopulatePage(UiOptions ui, bool onlyIfOutdated = false)
+    {
+        Transform center = ui.transform.Find("Anchor-Center"), page = center.Find(PageName);
+        if (page == null || !page.gameObject.activeInHierarchy || (onlyIfOutdated && !ModCards.Outdated))
+            return;
         ModCards.Populate(page.GetComponentInChildren<UiSettingsMenu>(true), center, page.Find(StatusName)?.GetComponent<UILabel>(),
                           page.Find(RestartName)?.gameObject);
     }

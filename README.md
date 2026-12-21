@@ -10,7 +10,8 @@ This repo holds two projects:
 
 ## Screenshots
 
-These show an earlier version. The settings popup now fills most of the screen, with two columns and an eye button.
+These show an earlier version. The list now has one line per mod unless you turn Compact view off, and the settings popup
+fills most of the screen, with two columns and an eye button.
 
 <img src="docs/mods-tab.webp" alt="The Mods tab in the Settings window" width="600">
 
@@ -30,11 +31,13 @@ other mods ignore it.
 ## The Mods tab
 
 - **Mods page** (built on the tab's first click, not on every window open): one card per BepInEx plugin, framed
-  like the Audio/Visual page's panels: `[on/off] [Name  vX  status / description] ..... (Configure)`, text kept
-  inside the frame (it shrinks to fit). Configure (a copy of the Graphics "Default" button) opens the settings
-  popup; it's faded unless the mod is on and running, and absent when the mod has nothing editable here.
-  Descriptions: a Thunderstore `manifest.json` next to the DLL, else the DLL's `[AssemblyDescription]`, else a
-  built-in line for popular mods (`Switches.KnownDescriptions`), else the settings count.
+  like the Audio/Visual page's panels: `[on/off] [Name  vX  status] ..... (Configure)`, text kept inside the frame
+  (it shrinks to fit). Configure (a copy of the Graphics "Default" button) opens the settings popup; it's faded
+  unless the mod is on and running, and absent when the mod has nothing editable here.
+- **Compact view**, on Mod Settings' own card (`Compact view` in `sodmods.modsettings.cfg`), is on by default. Off, the
+  cards are taller and show a description under the name: from a Thunderstore `manifest.json` next to the DLL, else the
+  DLL's `[AssemblyDescription]`, else a built-in line for popular mods (`Switches.KnownDescriptions`), else the settings
+  count.
 - **Settings popup**: a copy of the Hotkeys popup, enlarged to most of the screen, with the mod's settings in a scrolling
   list of two columns. Each config section gets a column with a header; from the third on, they go under whichever column
   is shorter. Single-section mods are split into Settings / Keybinds; with only one of those there's no header, and the
@@ -58,14 +61,14 @@ other mods ignore it.
   beside it (below). Cards show "off/on after
   restart" in gold, "needs X" in orange when a dependency is off, "off" / "not loaded, needs X" in grey.
   Unticking a plugin another one needs, or ticking one whose dependency is off, asks first (game dialog).
-  ModSettings itself is never listed.
+  Mod Settings' own card has no checkbox: without this tab you couldn't turn it back on.
 - **Next to other mods' tabs**: ours goes under the last tab, and more than four are flattened a little to fit. If
   another mod has a "Mods" tab (UIExpansionLibrary does), ours is called "Mod Settings". Our objects have names of
   their own (`TglTabModSettings`, `TabPageModSettings`): that library uses `TglTabMods` / `TabPageMods`, and while ours
   did too, whichever page came first was taken for the other's.
 
 Files: `ModsTab.cs` (window integration, patches, popup), `Restarter.cs` and `Restart/` (the Restart button), `Lists.cs` (scrolling list builder), `ModCards.cs` (the
-Mods page), `Rows.cs` (setting rows, clicks, key capture), `Switches.cs` (plugin scan, switch file, dependencies),
+Mods page), `Settings.cs` (our own settings), `Rows.cs` (setting rows, clicks, key capture), `Switches.cs` (plugin scan, switch file, dependencies),
 `SeeThrough.cs` (the eye), `Dialog.cs` (Yes/No game dialog), `InputGuard.cs`. `PROTOTYPE.md` records how each piece was found live and every
 gotcha (cached radio groups, offset colliders, hidden templates, NGUI wheel scale...).
 
