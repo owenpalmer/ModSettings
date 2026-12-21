@@ -136,11 +136,35 @@ register on rows. Fixes (now in `Lists.cs`):
   with `Paths.BepInExAssemblyDirectory`. Read DLLs from a `MemoryStream` copy so no handle blocks the rename.
 - **Testing without the game**: a net472 console harness run under the prefix's wine-mono can call
   `Paths.SetExecutablePath` (internal; via reflection) on a scratch copy of `BepInEx/` and then `Patcher.Initialize()`.
-- **No automatic restart** (tried and dropped): "Restart now" quit the game and play.sh relaunched it, first on exit
+- **Restarting**, first try (dropped): "Restart now" quit the game and play.sh relaunched it, first on exit
   code 42, then on a `relaunch.request` marker file because the dev client crashes on every quit (Mono GC fault in
   Unity's teardown after exceptions in the game's `SanctuaryPet.OnDestroy` -> `GlowManager`; see `Player.log` in
   the prefix's `AppData/LocalLow/JumpStart/SoD/`) and the crash replaces the exit code. It worked, but the
-  relaunch took ~30 s with no window, so players couldn't tell. Now Apply just says which mods change on restart.
+  relaunch took ~30 s with no window, so players couldn't tell.
+- **Restarting**, now (`Restarter.cs`, README): `SoDRestart.exe` shows a small window meanwhile. What it took:
+  - Two games can't overlap: `forceSingleInstance` is on in the game's PlayerSettings (`globalgamemanagers`).
+  - GOTCHA: the crash on quit puts up Wine's crash box, and the process stays until it's closed. Unity's order is
+    `wantsToQuit`, every `OnApplicationQuit`, `Application.quitting`, teardown: ending the process in `quitting` keeps
+    the game's quit handlers and skips the crash (quitting went from 6 s to 1.3 s).
+  - GOTCHA: `Process.Start` (Mono) lets the child inherit every handle, so SodDev's listening port stayed taken in the
+    new game. `CreateProcess` with inheritance off instead.
+  - The click takes effect at once because the slow parts happen when the button appears. Done on the click they took
+    ~0.5 s: Mono looking up the process's own path 0.1 s, `CreateProcess` 0.1 s, the program until its window is up 0.24 s.
+  - The picture: copies of the message box's label and panel under a `UIPanel` of their own on an unused layer, their
+    `Start` called by hand, `UIPanel.Refresh()`, then `Camera.Render()` into a texture: all in one call, never on screen.
+  - The new game's window shows the game's logo from its first moment. Moving that window has to be asynchronous
+    (`SWP_ASYNCWINDOWPOS`): it doesn't answer while it loads.
+  - GOTCHA, not fully solved: Unity's logo freezes at its first, nearly invisible frame when the game's window loses the
+    focus while it plays, even for 12 ms (20 logged restarts: all 4 that lost it froze, none of the 16 that kept it).
+    When our window closes, GNOME moves the focus from it to nothing and then to the game (`xprop -root -spy
+    _NET_ACTIVE_WINDOW`), and Wine sometimes passes the step in between on to the game. Closing right as the game's window
+    appears: 10 of 29 froze; 0.3 s later: 2 of 28; ordinary launches: 0 of 12. Who asks for the focus made no
+    difference. Untested idea: a window that never takes the focus (`WS_EX_NOACTIVATE`, `SW_SHOWNOACTIVATE`), so the game
+    gets it from nothing, as in an ordinary launch; on Windows the new game might then open behind other windows.
+  - To see what's on screen when: poll `xprop -root _NET_CLIENT_LIST_STACKING` and `xwininfo`; `ffmpeg -f x11grab
+    -window_id` photographs one window, the small one too.
+- **Other mods' tabs**: a `KAToggleButton` calls `OnChecked` when it's unchecked too, and UIExpansionLibrary shows its
+  page on any `OnChecked` of its tab. So `ShowPage` checks our tab first and hides the other pages after.
 - **Runtime hooks** (`OnModDisable`/`OnModEnable`, see README): tested with a throwaway plugin defined through
   DevBridge and registered by hand in `Chainloader.PluginInfos` (PluginInfo setters are internal: set them with
   `Traverse`; a plugin class compiled in memory gets no `Config`, so give it one). Live-off state is kept in a static

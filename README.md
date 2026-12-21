@@ -46,16 +46,50 @@ ignore it.
   suppressed.
 - **On/off switches**: the checkbox on each card takes effect at once: it's saved to the switch file, which
   ModSwitch applies at the next launch, and mods that implement the runtime hooks (below) switch right away. The
-  line under the list says "Restart required: X turns off" while anything waits for a restart (no automatic
-  restart: the dev client crashes on its way out and a relaunch took ~30 s with no window). Cards show "off/on
-  after restart" in gold, "needs X" in orange when a dependency is off, "off" / "not loaded, needs X" in grey.
+  line under the list says "Restart required: X turns off" while anything waits for a restart, with a Restart button
+  beside it (below). Cards show "off/on after
+  restart" in gold, "needs X" in orange when a dependency is off, "off" / "not loaded, needs X" in grey.
   Unticking a plugin another one needs, or ticking one whose dependency is off, asks first (game dialog).
   ModSettings itself is never listed.
+- **Next to other mods' tabs**: ours goes under the last tab, and more than four are flattened a little to fit. If
+  another mod has a "Mods" tab (UIExpansionLibrary does), ours is called "Mod Settings". Our objects have names of
+  their own (`TglTabModSettings`, `TabPageModSettings`): that library uses `TglTabMods` / `TabPageMods`, and while ours
+  did too, whichever page came first was taken for the other's.
 
-Files: `ModsTab.cs` (window integration, patches, popup), `Lists.cs` (scrolling list builder), `ModCards.cs` (the
+Files: `ModsTab.cs` (window integration, patches, popup), `Restarter.cs` and `Restart/` (the Restart button), `Lists.cs` (scrolling list builder), `ModCards.cs` (the
 Mods page), `Rows.cs` (setting rows, clicks, key capture), `Switches.cs` (plugin scan, switch file, dependencies),
 `SeeThrough.cs` (hidden backgrounds, below), `Dialog.cs` (Yes/No game dialog), `InputGuard.cs`. `PROTOTYPE.md` records how each piece was found live and every
 gotcha (cached radio groups, offset colliders, hidden templates, NGUI wheel scale...).
+
+## The Restart button
+Restarts the game, with a small "Restarting the game" window in the middle of the screen meanwhile. The game allows one
+copy of itself at a time (Unity's "force single instance"), so a new one can't load behind the old one; a small program
+bridges the gap instead:
+
+1. When the Restart button appears, the game draws a "Restarting the game" picture without showing it, and starts
+   `SoDRestart.exe`, which waits without a window. If the game closes without a restart, so does that.
+2. On the click, `SoDRestart.exe` shows the picture, with three moving dots, in an ordinary window on the game's screen.
+   Only then does the game hide its own window (about 0.1 s after the click) and quit, so if this fails the game carries
+   on and says so.
+3. The game quits normally, out of sight: its quit handlers run (leaves the multiplayer room, saves coins). It ends right
+   after them, before Unity's teardown, where the modded game tends to crash. If it hangs, it's ended after 10 s.
+4. `SoDRestart.exe` starts the game again with the same command line and folder, and leaves 0.3 s after the new game's
+   window is up. A windowed game comes back where it was.
+
+It needs no launcher or script. The new game starts at the login screen. On the laptop under Wine the small window is
+up for about 8-9 s (1.3 s of quitting, then Wine and Unity starting) and the login screen comes ~13 s after that.
+
+Known issue: now and then (2 of 28 measured restarts under Wine) the game's startup logo stays nearly invisible until the
+login screen. It's only the logo; the cause and what's left to try are in `PROTOTYPE.md`.
+
+- `Restart/restart.c` is the program, `Restart/build.sh` builds it (32-bit, with the workspace's Zig). The built
+  `SoDRestart.exe` is committed and embedded in `ModSettings.dll`, which puts it in `BepInEx/cache/ModSettings/` when
+  it's needed. `restart.log` there says when each step happened.
+- Its environment is the game's without `DOORSTOP_*`: BepInEx's loader marks the environment so programs the game
+  starts aren't modded, and with those marks the game would come back without mods.
+- Tested under Wine, borderless. Windowed and the two error messages (the program can't start; the new game dies while
+  starting) worked too, but were last tried before the game hid its window on the click. Not yet tested on Windows, where
+  it's an unsigned program a virus scanner might question.
 
 ## Runtime switch hooks (for mod authors)
 A plugin can be turned on/off from the Mods tab without a restart if its `BaseUnityPlugin` class has both of these

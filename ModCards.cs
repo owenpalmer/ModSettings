@@ -13,11 +13,12 @@ namespace SoDMods.ModSettings;
 ///   [on/off]  [Name  vX  status]
 ///             [description]          (Configure)
 /// A checkbox click takes effect at once: it's saved for the next launch (ModSwitch) and mods with runtime hooks
-/// switch right away; the line under the list says which changes wait for a restart.
+/// switch right away; the line under the list says which changes wait for a restart, with a button that does it.
 /// </summary>
 internal static class ModCards
 {
     public const float CellHeight = 130; // card + gap: the list grid's cell height
+    internal const float ButtonScale = 0.62f; // of the "Default" button, for Configure and Restart
     private const float CardHeight = 116, Pad = 24;
     // The frame's gold line sits ~9 units inside its rect; text stays within these insets from the card's edge.
     private const float InsetTop = 16, InsetBottom = 18;
@@ -31,15 +32,17 @@ internal static class ModCards
     private static readonly Dictionary<Switches.Mod, KAWidget> cards = new();
     private static readonly Dictionary<KAWidget, Switches.Mod> configureButtons = new();
     private static UILabel status;
+    private static GameObject restartButton;
     private static Color textColor = Color.white;
 
-    public static void Populate(UiSettingsMenu m, Transform center, UILabel statusLabel)
+    public static void Populate(UiSettingsMenu m, Transform center, UILabel statusLabel, GameObject restart)
     {
         m.ClearItems();
         cards.Clear();
         configureButtons.Clear();
         Menu = m;
         status = statusLabel;
+        restartButton = restart;
         Transform gameplay = center.Find("TabPageGameplay");
         KAWidget template = gameplay.Find("BtnSettingsTemplate").GetComponent<KAWidget>();
         textColor = template.transform.Find("Label").GetComponent<UILabel>().color;
@@ -151,21 +154,7 @@ internal static class ModCards
     /// reach the list's KAUIMenu.OnClick (see <see cref="OnClick"/>).</summary>
     private static void AddConfigure(UiSettingsMenu m, KAWidget card, Transform template, Switches.Mod mod, Vector3 position)
     {
-        GameObject button = Lists.InstantiateInactive(template.gameObject, card.transform);
-        button.name = "BtnConfigure";
-        Lists.CopyRealColors(template, button.transform);
-        button.transform.localPosition = position;
-        button.transform.localScale = new Vector3(0.62f, 0.62f, 1);
-        UILabel label = button.transform.Find("Label")?.GetComponent<UILabel>();
-        if (label != null)
-        {
-            // As KAWidget.SetText does; otherwise its locale pass restores the template's "Default" (the label
-            // caches its previous text as "English" on the first change).
-            label.textID = 0;
-            label.text = "Configure";
-            label.ResetEnglishText();
-            label.overflowMethod = UILabel.Overflow.ShrinkContent;
-        }
+        GameObject button = Lists.CopyButton(template, card.transform, "BtnConfigure", "Configure", position, ButtonScale);
         button.AddComponent<UIDragScrollView>().scrollView = m.GetComponent<KAUIDraggablePanel>();
         button.SetActive(true);
         configureButtons[button.GetComponent<KAWidget>()] = mod;
@@ -222,6 +211,10 @@ internal static class ModCards
         if (status == null)
             return;
         List<Switches.Mod> waiting = cards.Keys.Where(m => m.Pending).OrderBy(m => m.Name).ToList();
+        bool canRestart = waiting.Count > 0 && Switches.PatcherInstalled;
+        restartButton?.SetActive(canRestart);
+        if (canRestart)
+            ModsTab.Guard(Restarter.Prepare);
         if (waiting.Count == 0)
             status.text = ""; // only ever say something when a restart is needed
         else if (!Switches.PatcherInstalled)

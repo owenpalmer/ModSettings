@@ -72,6 +72,27 @@ internal static class Lists
         }
     }
 
+    /// <summary>A copy of one of the game's text buttons (a KAWidget with a "Label") saying something else. Inactive.</summary>
+    public static GameObject CopyButton(Transform template, Transform parent, string name, string text, Vector3 position, float scale)
+    {
+        GameObject button = InstantiateInactive(template.gameObject, parent);
+        button.name = name;
+        CopyRealColors(template, button.transform);
+        button.transform.localPosition = position;
+        button.transform.localScale = new Vector3(scale, scale, 1);
+        UILabel label = button.transform.Find("Label")?.GetComponent<UILabel>();
+        if (label != null)
+        {
+            // As KAWidget.SetText does; otherwise its locale pass restores the template's text (the label caches its
+            // previous text as "English" on the first change).
+            label.textID = 0;
+            label.text = text;
+            label.ResetEnglishText();
+            label.overflowMethod = UILabel.Overflow.ShrinkContent;
+        }
+        return button;
+    }
+
     /// <summary>Instantiates under an inactive holder so none of the copy's scripts Awake/Start until we're done editing it.</summary>
     public static GameObject InstantiateInactive(GameObject template, Transform parent)
     {

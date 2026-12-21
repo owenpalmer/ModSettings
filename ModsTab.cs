@@ -17,10 +17,13 @@ namespace SoDMods.ModSettings;
 /// </summary>
 internal static class ModsTab
 {
-    private const string TabName = "TglTabMods";
-    private const string PageName = "TabPageMods";
+    // Our own names: UIExpansionLibrary (another mod that adds a "Mods" tab) calls its tab TglTabMods and its page
+    // TabPageMods, finds things by those names, and doesn't check whether they're taken.
+    private const string TabName = "TglTabModSettings";
+    private const string PageName = "TabPageModSettings";
     private const string ModalName = "PfUiModSettingsPopUp";
-    private const string StatusName = "TxtModsStatus";
+    private const string StatusName = "TxtModsStatus", RestartName = "BtnModsRestart";
+    private const float TabX = -282, TabTop = 191, TabPitch = 81, TabRoom = 375; // the tab column, down to "Viking List"
     private const float BarHeight = 50; // under the Mods list: the status line ("Restart required: ...")
     internal static readonly ManualLogSource Log = BepInEx.Logging.Logger.CreateLogSource("ModSettings");
 
@@ -40,7 +43,8 @@ internal static class ModsTab
             windows++;
         }
 
-        harmony.Patch(AccessTools.Method(typeof(UiOptions), "Initialize"), postfix: Hook(nameof(InitPostfix)));
+        harmony.Patch(AccessTools.Method(typeof(UiOptions), "Initialize"), 
+                      postfix: new HarmonyMethod(typeof(ModsTab), nameof(InitPostfix)) { priority = Priority.Last }); // after other mods added their tabs
         harmony.Patch(AccessTools.Method(typeof(UiOptions), nameof(UiOptions.OnClick)), postfix: Hook(nameof(OnClickPostfix)));
         harmony.Patch(AccessTools.Method(typeof(UiOptions), "ToggleSettingsTab"), postfix: Hook(nameof(TogglePostfix)));
         harmony.Patch(AccessTools.Method(typeof(UiHotkeys), nameof(UiHotkeys.SetVisibility)), postfix: Hook(nameof(ModalVisibilityPostfix)));
@@ -62,13 +66,21 @@ internal static class ModsTab
     // Postfix, not prefix: the game's handler calls base.OnClick, which is what makes the toggle check itself.
     private static void OnClickPostfix(UiOptions __instance, KAWidget inWidget)
     {
-        if (inWidget != null && inWidget.name == TabName)
+        if (inWidget == null)
+            return;
+        if (inWidget.name == TabName)
             Guard(() => ShowPage(__instance));
+        else if (inWidget.name == RestartName)
+            Guard(Restarter.Restart);
+        else if (inWidget.transform.parent != null && inWidget.transform.parent.name == "Tabs")
+            HidePage(__instance); // another mod's tab: the game's own ones also come through TogglePostfix
     }
 
-    private static void TogglePostfix(UiOptions __instance)
+    private static void TogglePostfix(UiOptions __instance) => HidePage(__instance);
+
+    private static void HidePage(UiOptions ui)
     {
-        Transform page = __instance.transform.Find("Anchor-Center/" + PageName);
+        Transform page = ui.transform.Find("Anchor-Center/" + PageName);
         if (page != null)
             page.gameObject.SetActive(false);
     }
@@ -90,15 +102,27 @@ internal static class ModsTab
     {
         Transform center = ui.transform.Find("Anchor-Center");
         Transform tabs = center.Find("Tabs");
-        if (tabs.Find(TabName) != null)
-            return;
+        Transform tab = tabs.Find(TabName);
+        if (tab == null)
+        {
+            Transform src = tabs.Find("TglTabAccount");
+            tab = Object.Instantiate(src.gameObject, tabs).transform;
+            tab.name = TabName;
+            tab.localPosition = new Vector3(TabX, 0, src.localPosition.z);
+        }
 
-        // Tab: a copy of "Account", one 81 px slot below it.
-        GameObject src = tabs.Find("TglTabAccount").gameObject;
-        GameObject tab = Object.Instantiate(src, tabs);
-        tab.name = TabName;
-        tab.transform.localPosition = new Vector3(-282, -52, src.transform.localPosition.z);
-        tab.GetComponent<KAWidget>().SetText("Mods");
+        // Ours goes under the last tab, which may be another mod's. The column has room for four; more are flattened a
+        // little to fit.
+        Transform[] column = tabs.Cast<Transform>().Where(t => t.gameObject.activeSelf)
+                                 .OrderBy(t => t == tab).ThenByDescending(t => t.localPosition.y).ToArray();
+        float pitch = Mathf.Min(TabPitch, TabRoom / column.Length);
+        for (int i = 0; i < column.Length; i++)
+        {
+            column[i].localPosition = new Vector3(column[i].localPosition.x, TabTop + (TabPitch - pitch) / 2 - i * pitch, column[i].localPosition.z);
+            column[i].localScale = new Vector3(1, pitch / TabPitch, 1);
+        }
+        bool taken = column.Any(t => t != tab && t.GetComponentInChildren<UILabel>()?.text == "Mods");
+        tab.GetComponent<KAWidget>().SetText(taken ? "Mod Settings" : "Mods");
         // Each tab caches its radio-group siblings on first use; reset so they all include ours.
         foreach (KAToggleButton t in tabs.GetComponentsInChildren<KAToggleButton>(true))
             Traverse.Create(t).Field("mToggleButtons").SetValue(null);
@@ -120,14 +144,24 @@ internal static class ModsTab
         Vector3 area = gameplay.Find("UiSettingMenu").localPosition;
         var size = new Vector2(600, 434);
         Lists.Create(center, page.transform, "UiModsMenu", area + new Vector3(0, BarHeight / 2, 0), size - new Vector2(0, BarHeight), 51, ModCards.CellHeight);
-        BuildStatusLine(center, page.transform, new Vector2(area.x - size.x / 2, area.x + size.x / 2), area.y - size.y / 2 + BarHeight / 2);
+        BuildStatusBar(center, page.transform, new Vector2(area.x - size.x / 2, area.x + size.x / 2), area.y - size.y / 2 + BarHeight / 2);
 
         BuildModal(ui, center);
     }
 
-    /// <summary>The line under the Mods list that says which changes wait for a restart.</summary>
-    private static void BuildStatusLine(Transform center, Transform page, Vector2 xRange, float y)
+    /// <summary>[which changes wait for a restart ........ (Restart)] under the Mods list. The button is a copy of the
+    /// Graphics settings' "Default"; its KAWidget finds its KAUI on Start, so clicks arrive at UiOptions.OnClick.</summary>
+    private static void BuildStatusBar(Transform center, Transform page, Vector2 xRange, float y)
     {
+        Transform template = center.Find("TabPageAudioVisual/PfUiGraphicSettings/BtnDefault");
+        if (template != null)
+        {
+            float halfWidth = template.GetComponent<BoxCollider>().size.x / 2 * ModCards.ButtonScale;
+            xRange.y -= 20 + halfWidth;
+            Lists.CopyButton(template, page, RestartName, "Restart", new Vector3(xRange.y, y, 0), ModCards.ButtonScale);
+            xRange.y -= halfWidth;
+        }
+
         GameObject status = Object.Instantiate(center.Find("TabPageGameplay/BtnSettingsTemplate/Label").gameObject, page);
         status.name = StatusName;
         status.SetActive(true);
@@ -137,7 +171,7 @@ internal static class ModsTab
         label.alignment = NGUIText.Alignment.Left;
         label.overflowMethod = UILabel.Overflow.ShrinkContent;
         label.fontSize = 22;
-        label.width = (int)(xRange.y - xRange.x - 40);
+        label.width = (int)(xRange.y - xRange.x - 36);
         label.height = 40;
         label.depth = 10;
         label.text = "";
@@ -168,12 +202,13 @@ internal static class ModsTab
         Transform page = center.Find(PageName);
         if (page == null)
             return;
-        ui.TabPageAudioVisual.SetActive(false);
-        ui.TabPageGameplay.SetActive(false);
-        ui.TabPageAccount.SetActive(false);
-        page.gameObject.SetActive(true);
+        // The tab first: unchecking the others can make another mod show its page (UIExpansionLibrary does on any change).
         center.Find("Tabs/" + TabName)?.GetComponent<KAToggleButton>()?.SetChecked(true);
-        ModCards.Populate(page.GetComponentInChildren<UiSettingsMenu>(true), center, page.Find(StatusName)?.GetComponent<UILabel>());
+        foreach (Transform other in center)
+            if (other.name.StartsWith("TabPage")) // the game's three and any other mod's
+                other.gameObject.SetActive(other == page);
+        ModCards.Populate(page.GetComponentInChildren<UiSettingsMenu>(true), center, page.Find(StatusName)?.GetComponent<UILabel>(),
+                          page.Find(RestartName)?.gameObject);
     }
 
     internal static void OpenModal(UiOptions ui, PluginInfo plugin)
