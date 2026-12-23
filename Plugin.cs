@@ -9,7 +9,7 @@ public class Plugin : BaseUnityPlugin
 {
     public const string Guid = "sodmods.modsettings";
     public const string Name = "Mod Settings";
-    public const string Version = "0.2.0";
+    public const string Version = "0.3.0";
 
     private void Awake() => ModsTab.Install(Config);
 }

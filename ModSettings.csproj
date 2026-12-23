@@ -2,7 +2,7 @@
   <PropertyGroup>
     <AssemblyName>ModSettings</AssemblyName>
     <RootNamespace>SoDMods.ModSettings</RootNamespace>
-    <Version>0.2.0</Version>
+    <Version>0.3.0</Version>
     <Description>The Mods tab in the game&apos;s Settings window</Description>
   </PropertyGroup>
   <ItemGroup>
