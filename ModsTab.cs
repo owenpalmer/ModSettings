@@ -105,6 +105,7 @@ internal static class ModsTab
         // popup is still up. Ending Focus after UiHotkeys gave up the focus left a hidden window exclusive, and every
         // other window deaf (Escape while a toggle showed alone did it).
         __instance.gameObject.SetActive(false);
+        Rows.Unwatch();
         Focus.End();
         KAUI.RemoveExclusive(__instance); // whatever ran in between, a hidden popup must not keep input focus
         if (__instance.GetComponentInParent<UiOptions>(true) is not { } ui)
@@ -263,8 +264,10 @@ internal static class ModsTab
         status.transform.localPosition = new Vector3(xRange.x + 20, y, 0);
     }
 
-    /// <summary>A mod's settings popup: a copy of the Hotkeys popup, enlarged to nearly the whole screen, with a two-column
-    /// scrolling list instead of the keyboard picture. Inactive.</summary>
+    private const float MinRowWidth = 360; // a setting row narrower than this squeezes its slider to nothing
+
+    /// <summary>A mod's settings popup: a copy of the Hotkeys popup, enlarged to nearly the whole screen, with a scrolling list of
+    /// two columns (one on a narrow screen) instead of the keyboard picture. Inactive.</summary>
     private static UiHotkeys BuildModal(UiOptions ui, string mod)
     {
         GameObject modal = Lists.InstantiateInactive(ui.transform.Find("PfUiHotKeysPopUp").gameObject, ui.transform);
@@ -291,8 +294,11 @@ internal static class ModsTab
         var popup = modal.GetComponent<UiHotkeys>();
         SeeThrough.AddEye(ui, popup, new Vector3(-close.localPosition.x, close.localPosition.y), mod);
         // the innermost frame: 48 narrower than the popup, 80 lower, 7 below its middle
-        Lists.Create(ui.transform.Find("Anchor-Center"), content, "UiModSettingsMenu", new Vector3(0, -7, 0), size - new Vector2(48 + 56, 80 + 36),
-                     modal.GetComponent<UIPanel>().depth + 1, columns: 2);
+        Vector2 list = size - new Vector2(48 + 56, 80 + 36);
+        // Two columns where each still has room for a name, a slider and its box; on a narrow screen (a small window) one.
+        int columns = Lists.RowWidth(list.x, 2) >= MinRowWidth ? 2 : 1;
+        Lists.Create(ui.transform.Find("Anchor-Center"), content, "UiModSettingsMenu", new Vector3(0, -7, 0), list,
+                     modal.GetComponent<UIPanel>().depth + 1, columns);
         Lists.Count(modal);
         return popup;
     }
@@ -360,6 +366,7 @@ internal static class ModsTab
         Transform center = ui.transform.Find("Anchor-Center");
         Transform page = center.Find(PageName);
         bool showing = page != null && page.gameObject.activeSelf;
+        Rows.Unwatch();
         Focus.End();
         SeeThrough.Hide(ui, null, false);
         foreach (Transform t in new[] { center.Find("Tabs/" + TabName), page, ui.transform.Find(ModalName) })

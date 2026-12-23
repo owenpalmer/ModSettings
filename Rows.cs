@@ -30,10 +30,35 @@ internal static class Rows
     private const float Pad = 8, NameShare = 0.44f; // of the row's width
     private const float DropdownHeight = 42;
 
+    // The reset button: the game's own reset arrow (Options atlas), orange while the mouse is over it.
+    private const string ResetSprite = "BtnDWDragonsOptionsResetUp", ResetHoverSprite = "BtnDWDragonsOptionsResetHighlight";
+    private const float ResetSize = 30, ResetGap = 6; // the gap to the control; the name gives up ResetSize + ResetGap
+
     private static KAUIMenu settingsMenu;
-    private static readonly Dictionary<KAWidget, ConfigEntryBase> settingRows = new();
+    private static readonly Dictionary<ConfigEntryBase, SettingRow> rows = new();
+    private static readonly Dictionary<KAWidget, SettingRow> buttonRows = new(); // rows whose control is the row's own button
+    private static ConfigFile watched; // the popup's mod's config, whose changes the rows follow
     private static KAWidget capturing;
     private static string popupMod; // the GUID of the mod whose settings are in the popup
+
+    /// <summary>A setting's row in the popup: <see cref="Show"/> puts the entry's value in the row's control, and the reset
+    /// button shows while the value isn't the default. <see cref="Refresh"/> runs after every change, ours or anyone's.</summary>
+    private sealed class SettingRow
+    {
+        public ConfigEntryBase Entry;
+        public KAWidget Widget;
+        public Action Show;
+        public GameObject Reset;
+
+        public void Refresh()
+        {
+            if (Widget == null)
+                return;
+            Show?.Invoke();
+            if (Reset != null)
+                Reset.SetActive(!IsDefault(Entry));
+        }
+    }
 
     // Every key except "None" and mouse buttons (the click that starts capturing is a mouse button).
     private static readonly KeyCode[] CapturableKeys = ((KeyCode[])Enum.GetValues(typeof(KeyCode)))
@@ -67,12 +92,18 @@ internal static class Rows
         Transform optionTemplate = center.Find("TabPageAudioVisual/PfUiGraphicSettings/OptionTemplate");
         m.ClearItems();
         Lists.SetRows(m, Height, Gap);
-        settingRows.Clear();
+        rows.Clear();
+        buttonRows.Clear();
         settingsMenu = m;
         popupMod = plugin.Metadata.GUID;
         capturing = null;
+        Watch(plugin.Instance?.Config);
         KAWidget button = templates.Find("BtnSettingsTemplate").GetComponent<KAWidget>();
         KAWidget toggle = templates.Find("BtnMMO").GetComponent<KAWidget>();
+        // The Settings window's own sprite sheet has the reset arrow (not under Anchor-Center); any loaded one with it will do.
+        UIAtlas resetAtlas = center.parent.GetComponentsInChildren<UISprite>(true).Select(s => s.atlas)
+                                 .FirstOrDefault(a => a != null && a.GetSprite(ResetSprite) != null)
+                             ?? Resources.FindObjectsOfTypeAll<UIAtlas>().FirstOrDefault(a => a.GetSprite(ResetSprite) != null);
 
         // Headers per config section; a mod with a single section (e.g. UnityExplorer) is split into
         // Settings and Keybinds instead.
@@ -84,20 +115,27 @@ internal static class Rows
         void AddSetting(ConfigEntryBase entry)
         {
             string name = $"Setting_{entry.Definition.Section}_{entry.Definition.Key}";
+            SettingRow row;
             if (sliderTemplate != null && SliderRange(entry) is { } range)
+                row = AddSliderRow(m, button, sliderTemplate, fieldStyle, name, entry, range);
+            else if (entry.SettingType.IsEnum && !IsKey(entry.SettingType) && dropdownTemplate != null && optionTemplate != null) // KeyCode is an enum too
+                row = AddDropdownRow(m, button, dropdownTemplate, optionTemplate, name, entry);
+            else
             {
-                AddSliderRow(m, button, sliderTemplate, fieldStyle, name, entry, range);
-                return;
+                KAWidget w = AddButtonRow(m, entry.SettingType == typeof(bool) ? toggle : button, name, entry);
+                row = new SettingRow { Entry = entry, Widget = w, Show = () =>
+                {
+                    if (w is KAToggleButton t)
+                        t.SetChecked((bool)entry.BoxedValue);
+                    if (capturing != w) // it says "press a key" meanwhile
+                        w.SetText(Value(entry));
+                } };
+                buttonRows[w] = row;
             }
-            if (entry.SettingType.IsEnum && !IsKey(entry.SettingType) && dropdownTemplate != null && optionTemplate != null) // KeyCode is an enum too
-            {
-                AddDropdownRow(m, button, dropdownTemplate, optionTemplate, name, entry);
-                return;
-            }
-            KAWidget w = AddButtonRow(m, entry.SettingType == typeof(bool) ? toggle : button, name, entry);
-            settingRows[w] = entry;
-            if (w is KAToggleButton t)
-                t.SetChecked((bool)entry.BoxedValue);
+            rows[entry] = row;
+            if (resetAtlas != null)
+                row.Reset = AddResetButton(m, row, resetAtlas);
+            row.Refresh();
         }
 
         // Each section gets a column; from the third on, they go under whichever is shorter. With only one there's
@@ -217,8 +255,8 @@ internal static class Rows
 
     /// <summary>[name][the game's Music slider][value box]. The box is a manual override: typed values only
     /// have to satisfy the setting's own AcceptableValueRange, so unbounded floats can go past the slider's end.</summary>
-    private static void AddSliderRow(UiSettingsMenu m, KAWidget template, Transform sliderTemplate, UISprite fieldStyle, string name,
-                                     ConfigEntryBase entry, (double min, double max, bool whole) range)
+    private static SettingRow AddSliderRow(UiSettingsMenu m, KAWidget template, Transform sliderTemplate, UISprite fieldStyle, string name,
+                                           ConfigEntryBase entry, (double min, double max, bool whole) range)
     {
         KAWidget row = AddButton(m, template, name, entry.Definition.Key);
         row.transform.Find("Background")?.gameObject.SetActive(false);
@@ -254,16 +292,29 @@ internal static class Rows
         double span = range.max - range.min;
         // The Music slider template comes with a fixed step count; floats slide continuously (snapped to 1% below).
         slider.numberOfSteps = range.whole && span <= 200 ? (int)span + 1 : 0;
-        bool syncing = false; // setting one control from the other must not write back
+        // The value a slider position stands for: whole numbers, or 1% steps for floats. Within half a step of the default it's
+        // the default, which the steps may miss, so sliding back gets there (and the reset button goes).
+        double standard = Convert.ToDouble(entry.DefaultValue), step = range.whole ? 1 : span / 100;
+        double ValueAt(float position)
+        {
+            double v = range.min + position * span;
+            if (Math.Abs(v - standard) < step / 2)
+                return standard;
+            return Math.Round(range.whole ? Math.Round(v) : range.min + Math.Round((v - range.min) / step) * step, 4);
+        }
+        float PositionOf(double value) => Mathf.Clamp01((float)((value - range.min) / span));
+        bool syncing = false; // setting a control from the value must not write back
         void Show()
         {
             syncing = true;
-            slider.value = Mathf.Clamp01((float)((Convert.ToDouble(entry.BoxedValue) - range.min) / span));
-            if (box != null)
+            double current = Convert.ToDouble(entry.BoxedValue);
+            // Leave the thumb alone where it already stands for the value: while it's dragged, it's where the mouse put it.
+            if (Mathf.Abs(slider.value - PositionOf(current)) >= 0.0005f && Math.Abs(ValueAt(slider.value) - current) > 1e-5 * Math.Max(1, Math.Abs(current)))
+                slider.value = PositionOf(current);
+            if (box != null && !box.isSelected) // not while something is being typed in it
                 box.value = Format(entry.BoxedValue);
             syncing = false;
         }
-        Show();
 
         EventDelegate.Add(slider.onChange, () =>
         {
@@ -271,29 +322,93 @@ internal static class Rows
             // the slider has moved away from where the current value puts it; otherwise a typed value past
             // the slider's end (thumb pinned at max) would be clamped back on every visit.
             double current = Convert.ToDouble(entry.BoxedValue);
-            if (syncing || Mathf.Abs(slider.value - Mathf.Clamp01((float)((current - range.min) / span))) < 0.0005f)
+            if (syncing || Mathf.Abs(slider.value - PositionOf(current)) < 0.0005f)
                 return;
-            double v = range.min + slider.value * span;
-            v = range.whole ? Math.Round(v) : Math.Round(v / (span / 100)) * (span / 100); // 1% steps for floats
-            Set(entry, Convert.ChangeType(Math.Round(v, 4), entry.SettingType));
-            syncing = true;
-            if (box != null)
-                box.value = Format(entry.BoxedValue);
-            syncing = false;
+            Set(entry, Convert.ChangeType(ValueAt(slider.value), entry.SettingType)); // the row's Refresh shows it in the box
         });
+        var settingRow = new SettingRow { Entry = entry, Widget = row, Show = Show };
         if (box == null)
-            return;
+            return settingRow;
         void Commit()
         {
             if (double.TryParse(box.value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double typed))
                 Set(entry, Convert.ChangeType(range.whole ? Math.Round(typed) : typed, entry.SettingType)); // BepInEx clamps to AcceptableValues
-            Show();
+            box.value = Format(entry.BoxedValue); // also undoes what couldn't be read
         }
         EventDelegate.Add(box.onSubmit, Commit);
         // Leaving the box counts as Enter. From the list's own events: the game's UI camera doesn't pass a widget's on, so a
         // UIEventListener on the box never hears of it.
         KAWidget edit = box.GetComponent<KAWidget>();
         m.pEvents.OnSelect += (w, selected) => { if (!selected && w == edit) Commit(); };
+        return settingRow;
+    }
+
+    /// <summary>The game's reset arrow, just left of the row's control: a click puts the default back. <see cref="SettingRow.Refresh"/>
+    /// shows it while the value isn't the default. A plain sprite with a collider, not a KAWidget, so NGUI's own events reach it.</summary>
+    private static GameObject AddResetButton(UiSettingsMenu m, SettingRow row, UIAtlas atlas)
+    {
+        var go = new GameObject("Reset") { layer = row.Widget.gameObject.layer };
+        go.transform.SetParent(row.Widget.transform, false);
+        go.transform.localPosition = new Vector3(ControlArea(m).left - ResetGap - ResetSize / 2, 0, 0);
+        UISprite sprite = go.AddComponent<UISprite>();
+        sprite.atlas = atlas;
+        sprite.spriteName = ResetSprite;
+        sprite.width = sprite.height = (int)ResetSize;
+        sprite.depth = 6; // above the row's background and the controls' parts
+        go.AddComponent<BoxCollider>().size = new Vector3(ResetSize + 8, ResetSize + 8, 1);
+        go.AddComponent<UIDragScrollView>().scrollView = m.GetComponent<KAUIDraggablePanel>();
+        UIEventListener events = UIEventListener.Get(go);
+        events.onHover += (_, over) => sprite.spriteName = over ? ResetHoverSprite : ResetSprite;
+        events.onClick += _ => ModsTab.Guard(() =>
+        {
+            if (capturing == row.Widget)
+                capturing = null; // ends the key capture; the row shows the default
+            Set(row.Entry, row.Entry.DefaultValue);
+            sprite.spriteName = ResetSprite; // it's gone before the mouse leaves it
+        });
+        Lists.Count(go); // the row is awake already: count the sprite sheet for it
+        return go;
+    }
+
+    private static bool IsDefault(ConfigEntryBase e)
+    {
+        object value = e.BoxedValue, standard = e.DefaultValue;
+        if (Equals(value, standard))
+            return true;
+        if (value is float or double && standard is float or double)
+        {
+            double a = Convert.ToDouble(value), b = Convert.ToDouble(standard);
+            return Math.Abs(a - b) <= 1e-6 * Math.Max(1, Math.Abs(b));
+        }
+        try { return TomlTypeConverter.ConvertToString(value, e.SettingType) == TomlTypeConverter.ConvertToString(standard, e.SettingType); }
+        catch { return false; }
+    }
+
+    /// <summary>Follows changes to the popup's mod's settings, from anywhere (F1, the mod itself, another mod), in the rows.</summary>
+    private static void Watch(ConfigFile config)
+    {
+        Unwatch();
+        watched = config;
+        if (config != null)
+            config.SettingChanged += OnSettingChanged;
+    }
+
+    internal static void Unwatch()
+    {
+        if (watched != null)
+            watched.SettingChanged -= OnSettingChanged;
+        watched = null;
+    }
+
+    private static void OnSettingChanged(object sender, SettingChangedEventArgs e)
+    {
+        if (settingsMenu == null) // the popup is gone (a hot reload's previous version stops listening here)
+        {
+            e.ChangedSetting.ConfigFile.SettingChanged -= OnSettingChanged; // the sender is the entry
+            return;
+        }
+        if (rows.TryGetValue(e.ChangedSetting, out SettingRow row))
+            ModsTab.Guard(row.Refresh);
     }
 
     /// <summary>Where a row's control goes, from the row's middle.</summary>
@@ -307,7 +422,7 @@ internal static class Rows
     private static void PlaceName(UiSettingsMenu m, UILabel label)
     {
         float row = Lists.RowWidth(m);
-        int width = (int)(row * NameShare - Pad - 12);
+        int width = (int)(row * NameShare - Pad - 12 - ResetSize - ResetGap); // the reset button's place stays free
         label.pivot = UIWidget.Pivot.Left;
         label.alignment = NGUIText.Alignment.Left;
         label.overflowMethod = UILabel.Overflow.ShrinkContent;
@@ -349,8 +464,8 @@ internal static class Rows
     }
 
     /// <summary>[name ........ [value v]]: a dropdown (<see cref="AddDropdown"/>) of the enum's names.</summary>
-    private static void AddDropdownRow(UiSettingsMenu m, KAWidget template, Transform dropdownTemplate, Transform optionTemplate,
-                                       string name, ConfigEntryBase entry)
+    private static SettingRow AddDropdownRow(UiSettingsMenu m, KAWidget template, Transform dropdownTemplate, Transform optionTemplate,
+                                             string name, ConfigEntryBase entry)
     {
         KAWidget row = AddButton(m, template, name, entry.Definition.Key);
         row.transform.Find("Background")?.gameObject.SetActive(false);
@@ -360,13 +475,10 @@ internal static class Rows
         Array values = Enum.GetValues(entry.SettingType);
         string[] names = values.Cast<object>().Select(v => v.ToString()).ToArray();
         // A child of the row widget, so it registers with the row rather than as a list item.
-        KAWidget valueBox = null;
-        valueBox = AddDropdown(row.transform, dropdownTemplate, optionTemplate, new Vector3(left + boxWidth / 2, 0, 0), boxWidth,
-                               m.GetComponent<UIPanel>().depth + 3, names, Array.IndexOf(values, entry.BoxedValue), entry.Definition.Key, i =>
-                               {
-                                   Set(entry, values.GetValue(i));
-                                   valueBox.SetText(entry.BoxedValue.ToString());
-                               }, m);
+        KAWidget valueBox = AddDropdown(row.transform, dropdownTemplate, optionTemplate, new Vector3(left + boxWidth / 2, 0, 0), boxWidth,
+                                        m.GetComponent<UIPanel>().depth + 3, names, Array.IndexOf(values, entry.BoxedValue), entry.Definition.Key,
+                                        i => Set(entry, values.GetValue(i)), m); // the row's Refresh shows it in the box
+        return new SettingRow { Entry = entry, Widget = row, Show = () => valueBox.SetText(entry.BoxedValue?.ToString() ?? "") };
     }
 
     /// <summary>A copy of the Graphics settings' dropdown (UiGraphicSettingItem, whose Update closes the list on Cancel or a
@@ -584,6 +696,9 @@ internal static class Rows
             Settings.MarkConfigured(popupMod); // for the Mods page's Recent order
         if (entry.GetType().Assembly != typeof(ConfigEntryBase).Assembly && entry.ConfigFile.SaveOnConfigSet)
             entry.ConfigFile.Save();
+        // SettingChanged did this already for BepInEx's entries, but not for those another mod made; once more is harmless.
+        if (rows.TryGetValue(entry, out SettingRow row))
+            row.Refresh();
     }
 
     private static string Value(ConfigEntryBase e) => e.BoxedValue switch
@@ -607,8 +722,8 @@ internal static class Rows
             return;
         if (__instance == ModCards.Menu)
             ModsTab.Guard(() => ModCards.OnClick(inWidget));
-        else if (__instance == settingsMenu && settingRows.TryGetValue(inWidget, out ConfigEntryBase entry))
-            ModsTab.Guard(() => OnSettingClicked(inWidget, entry));
+        else if (__instance == settingsMenu && buttonRows.TryGetValue(inWidget, out SettingRow row))
+            ModsTab.Guard(() => OnSettingClicked(inWidget, row.Entry));
     }
 
     private static void OnSettingClicked(KAWidget w, ConfigEntryBase entry)
@@ -617,8 +732,7 @@ internal static class Rows
         Type type = entry.SettingType;
         if (value is bool b)
         {
-            Set(entry, !b);
-            (w as KAToggleButton)?.SetChecked(!b);
+            Set(entry, !b); // the row's Refresh checks the toggle and says ON/OFF
         }
         else if (IsKey(type))
         {
@@ -637,7 +751,6 @@ internal static class Rows
         {
             Step(w, entry);
         }
-        w.SetText(Value(entry));
         Focus.Begin(w, popupMod, Focus.Hovering(w)); // only this row, until the mouse leaves it
     }
 
@@ -668,9 +781,10 @@ internal static class Rows
 
     private static IEnumerator CaptureKey(KAWidget w, ConfigEntryBase entry)
     {
-        if (capturing != null && settingRows.TryGetValue(capturing, out ConfigEntryBase previous))
-            capturing.SetText(Value(previous)); // only one row captures at a time
+        KAWidget previous = capturing; // only one row captures at a time
         capturing = w;
+        if (previous != null && buttonRows.TryGetValue(previous, out SettingRow previousRow))
+            previousRow.Refresh();
         w.SetText("press a key (Esc cancels)");
         yield return null; // skip the frame of the click itself
 

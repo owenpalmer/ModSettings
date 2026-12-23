@@ -229,3 +229,23 @@ register on rows. Fixes (now in `Lists.cs`):
   another type: `InvalidCastException`). `Settings.Bind` replaces such an entry and keeps its value.
 - Screenshots taken right after a change can show the frame before it, the game runs at ~1 fps while unfocused: wait a
   second or two before `sod shot`.
+
+## Step 12 — reset to default; one column on narrow screens (works)
+- **The reset arrow**: the game has one, `BtnDWDragonsOptionsResetUp` / `...ResetHighlight` (33x33) in the Options and Common
+  sprite sheets, though no window in the hub shows it. Found by listing every loaded `UIAtlas`'s sprites by name; to see one,
+  `Graphics.Blit` the atlas texture into a `RenderTexture`, `ReadPixels`, `EncodeToPNG` (on Direct3D the read-back is top
+  down: crop with the sprite's own x/y). The Settings window's sprite using that sheet (`PfUiDragonsOptionsAtlas--Ref`) isn't
+  under `Anchor-Center`. The arrow is a new `UISprite` + `BoxCollider` + `UIEventListener` (not a KAWidget, so NGUI's own
+  click and hover reach it), counted with `Lists.Count`; hidden with `SetActive`, not `enabled`, since `Focus` re-enables the
+  widgets it disabled.
+- **`ConfigFile.SettingChanged`'s sender is the entry**, not the file. A handler that unhooks itself (a hot reload's previous
+  version, once its popup is gone) must use `e.ChangedSetting.ConfigFile`.
+- **Slider steps** were 1% steps counted from 0, so a default like 0.25 on a 0.05..1 slider (0.0095 steps) was out of reach:
+  steps now count from the slider's start, and within half a step of the default the value is the default.
+- Comparing a float with its default after `Convert.ChangeType` and back to double differs in the 8th digit: compare with a
+  tolerance.
+- **Narrow screens**: the screen is 768 units high; a 664x699 window (two games side by side on the PC) is ~730 wide, so two
+  columns left 240-unit rows with no room for a slider. Under 360 per row, one column.
+- To fake a change from elsewhere: `entry.SetSerializedValue("...")` from `sod eval`; to fake typing in a value box:
+  `box.value = "..."; EventDelegate.Execute(box.onSubmit)`. The game's idle "Notification" is a uGUI `UIGenericDB`; its OK
+  button takes `ExecuteEvents.pointerClickHandler`, not `Click()`.

@@ -1,7 +1,8 @@
 # Mod Settings
 
 A **Mods** tab in School of Dragons' Settings window (SoDOff, PC): every installed mod with an on/off switch, and a
-settings popup for each one, built from the game's own buttons, sliders and dropdowns.
+settings popup for each one, built from the game's own buttons, sliders and dropdowns. A setting you've changed shows a
+reset arrow beside it that puts its default back.
 
 ## Install
 1. You need [BepInEx 5](https://github.com/BepInEx/BepInEx/releases) in the game folder (the one with `DOMain.exe`).

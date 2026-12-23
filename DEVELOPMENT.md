@@ -46,7 +46,15 @@ other mods ignore it.
 - **Settings popup**: a copy of the Hotkeys popup, enlarged to most of the screen, with the mod's settings in a scrolling
   list of two columns. Each config section gets a column with a header; from the third on, they go under whichever column
   is shorter. Single-section mods are split into Settings / Keybinds; with only one of those there's no header, and the
-  settings are spread over both columns.
+  settings are spread over both columns. On a narrow screen (a small window: two columns would leave rows under 360 units
+  wide, where a slider shrinks to nothing) the list has one column.
+- **Reset to default**: a row whose value isn't the setting's default (`BoxedValue` vs `DefaultValue`) shows the game's reset
+  arrow (`BtnDWDragonsOptionsResetUp`, orange `...ResetHighlight` under the mouse, from the Options sprite sheet) between its
+  name and its control. A click puts the default back; the arrow goes as soon as the value is the default again, however it
+  got there (dragging the slider back: within half a step of the default it snaps to it; typing; F1; the mod itself). Each
+  row is a `SettingRow` (`Rows.cs`) with a `Show` that puts the value in its control and `Refresh()` (Show + the arrow), run
+  after every change: ours, and anyone's through the popup's mod's `ConfigFile.SettingChanged`, which the popup follows while
+  it's open.
 - **The eye** in the popup's top left corner hides both windows' backgrounds and the dimming behind them, to watch the game
   while changing what it looks like. The settings, the eye, the X and the scrollbar stay; clicks still don't reach the game.
   Each mod's popup remembers its own state, also after a restart (`BepInEx/config/sodmods.modsettings.cfg`).
@@ -183,7 +191,8 @@ or `/mnt/shared/SoDOff/client-mods/SodDev/deploy.sh ModSettings ModSwitch` while
   case: **E** = game Glide (`Soar`) + FirstPerson `GeneralInteract` (+ HotkeyExpansion's flight suit if installed).
 - **UI**: in the popup, tint a conflicting key row's value (UILabel color, orange) and append the other owners,
   e.g. "E  (also: Glide, game)". Avoid unusual glyphs; the game font may not have them. On the card, append
-  "(N key conflicts)". Recompute when any key entry changes: subscribe to each plugin's `ConfigFile.SettingChanged`.
+  "(N key conflicts)". Recompute when any key entry changes: subscribe to each plugin's `ConfigFile.SettingChanged`
+  (the popup already follows its own mod's, see `Rows.Watch`).
 - Optional: a "Controls" overview listing every binding grouped by key. This is the step toward replacing the
   static Hotkeys picture, whose labels still show the default keys.
 
@@ -193,11 +202,7 @@ or `/mnt/shared/SoDOff/client-mods/SodDev/deploy.sh ModSettings ModSwitch` while
   Update, or patch hover on our rows); (b) a second, smaller line under each row's label (needs taller rows: grid
   `cellHeight`); (c) game tooltips. `KAWidget._TooltipInfo` is keyed on string-table IDs (`_Text._ID != 0`), so (c)
   likely needs custom work.
-- **Reset to default**: a small per-row reset button, shown only when the value != `DefaultValue`, that sets
-  `entry.BoxedValue = entry.DefaultValue`. Plus "Reset all" in the popup header.
-- **Prerequisite refactor**: rows are built with closures and can't refresh themselves. Introduce small row classes
-  (Toggle/Key/Slider/Dropdown/Stepper) with a `Refresh()`, and subscribe to `ConfigFile.SettingChanged` so rows also
-  update when a value changes elsewhere (F1 ConfigurationManager, GameHotkeys, or the mod itself).
+- **Reset to default**: done per row (see "Reset to default" above). Still to do: "Reset all" in the popup header.
 
 ### Known gaps
 - Strings, dictionaries and other complex types are only editable in F1. Unbounded ints use the click stepper.

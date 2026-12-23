@@ -98,11 +98,10 @@ internal static class Lists
     }
 
     /// <summary>Width rows should be so their columns fit beside the scrollbar.</summary>
-    public static int RowWidth(UiSettingsMenu menu)
-    {
-        int columns = Columns(menu);
-        return (int)((menu.GetComponent<UIPanel>().baseClipRegion.z - ScrollBarRoom - 20 - (columns - 1) * ColumnGap) / columns);
-    }
+    public static int RowWidth(UiSettingsMenu menu) => RowWidth(menu.GetComponent<UIPanel>().baseClipRegion.z, Columns(menu));
+
+    /// <summary>Width of the rows in a list <paramref name="listWidth"/> wide with that many columns.</summary>
+    public static int RowWidth(float listWidth, int columns) => (int)((listWidth - ScrollBarRoom - 20 - (columns - 1) * ColumnGap) / columns);
 
     public static int Columns(KAUIMenu menu) => menu.GetComponentInChildren<KAUIMenuGrid>(true).maxPerLine;
 
