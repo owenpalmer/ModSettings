@@ -34,6 +34,12 @@ other mods ignore it.
   like the Audio/Visual page's panels: `[on/off] [Name  vX  status] ..... (Configure)`, text kept inside the frame
   (it shrinks to fit). Configure (a copy of the Graphics "Default" button) opens the settings popup; it's faded
   unless the mod is on and running, and absent when the mod has nothing editable here.
+- **Order and filter**: two dropdowns over the list. Sort: Alphabetical, or Recent (the most recently configured first: the
+  last change in its settings popup; mods never configured follow, by name). Show: All, Enabled or Disabled (by the checkbox,
+  i.e. what the next launch will load). Both are remembered, as are the configuration times (`Order`, `Show` and `Last
+  configured` in `sodmods.modsettings.cfg`, kept out of Mod Settings' own popup). With Recent, closing a popup after a change
+  moves that mod to the top. A card whose
+  checkbox changes stays until the list is rebuilt (the next choice or visit).
 - **Compact view**, on Mod Settings' own card (`Compact view` in `sodmods.modsettings.cfg`), is on by default. Off, the
   cards are taller and show a description under the name: from a Thunderstore `manifest.json` next to the DLL, else the
   DLL's `[AssemblyDescription]`, else a built-in line for popular mods (`Switches.KnownDescriptions`), else the settings
@@ -45,6 +51,10 @@ other mods ignore it.
 - **The eye** in the popup's top left corner hides both windows' backgrounds and the dimming behind them, to watch the game
   while changing what it looks like. The settings, the eye, the X and the scrollbar stay; clicks still don't reach the game.
   Each mod's popup remembers its own state, also after a restart (`BepInEx/config/sodmods.modsettings.cfg`).
+- **Only the setting being changed**: while a slider is held, everything else goes (the other settings, the X, the eye, the
+  scrollbar, both backgrounds and the dimming) and comes back when the mouse button is released. A toggle or stepper does the
+  same from its click until the mouse leaves it, so it can be switched back and forth meanwhile. Keybind buttons and dropdowns
+  don't (`Focus.cs`).
 - **Controls by type**, right of the setting's name: bool -> toggle button; KeyCode / KeyboardShortcut -> a button with the
   key: click it, then press another (Esc cancels); float, or int with a range -> the Music slider + a typed override box
   (digits only; may exceed the slider range, only the entry's AcceptableValueRange applies); enum -> the Graphics-style
@@ -69,7 +79,7 @@ other mods ignore it.
 
 Files: `ModsTab.cs` (window integration, patches, popup), `Restarter.cs` and `Restart/` (the Restart button), `Lists.cs` (scrolling list builder), `ModCards.cs` (the
 Mods page), `Settings.cs` (our own settings), `Rows.cs` (setting rows, clicks, key capture), `Switches.cs` (plugin scan, switch file, dependencies),
-`SeeThrough.cs` (the eye), `Dialog.cs` (Yes/No game dialog), `InputGuard.cs`. `PROTOTYPE.md` records how each piece was found live and every
+`SeeThrough.cs` (the eye), `Focus.cs` (only the setting being changed), `Dialog.cs` (Yes/No game dialog), `InputGuard.cs`. `PROTOTYPE.md` records how each piece was found live and every
 gotcha (cached radio groups, offset colliders, hidden templates, NGUI wheel scale...).
 
 ## The Restart button

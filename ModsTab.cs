@@ -25,8 +25,11 @@ internal static class ModsTab
     private const string ModalName = "PfUiModSettingsPopUp";
     private const string StatusName = "TxtModsStatus", RestartName = "BtnModsRestart";
     private const float TabX = -282, TabTop = 191, TabPitch = 81, TabRoom = 375; // the tab column, down to "Viking List"
-    // The Mods list fills the window's inner frame, less the status line ("Restart required: ...") while there is one.
-    internal const float ListHeight = 438, StatusHeight = 54;
+    // The Mods list fills the window's inner frame under the order and filter dropdowns, less the status line ("Restart
+    // required: ...") while there is one.
+    internal const string HeaderName = "ModsSortFilter";
+    private const float FrameWidth = 600, FrameHeight = 438, HeaderHeight = 58;
+    internal const float ListHeight = FrameHeight - HeaderHeight, StatusHeight = 54;
     internal static readonly ManualLogSource Log = BepInEx.Logging.Logger.CreateLogSource("ModSettings");
 
     /// <summary>(Re)installs patches and rebuilds the UI in any open Settings window. Safe to call repeatedly (hot reload).</summary>
@@ -98,6 +101,7 @@ internal static class ModsTab
     {
         if (__instance.name != ModalName || inVisible)
             return;
+        Focus.End();
         __instance.gameObject.SetActive(false);
         if (__instance.GetComponentInParent<UiOptions>(true) is not { } ui)
             return;
@@ -157,11 +161,73 @@ internal static class ModsTab
         var page = new GameObject(PageName) { layer = gameplay.gameObject.layer };
         page.transform.SetParent(center, false);
         page.SetActive(false);
-        Vector3 area = gameplay.Find("UiSettingMenu").localPosition - new Vector3(0, 2, 0); // the frame's middle
-        var size = new Vector2(600, ListHeight);
+        Vector3 frame = Frame(center);
+        var area = new Vector3(frame.x, frame.y - HeaderHeight / 2, frame.z);
+        var size = new Vector2(FrameWidth, ListHeight);
         Lists.Create(center, page.transform, "UiModsMenu", area, size, 51);
         BuildStatusBar(center, page.transform, new Vector2(area.x - size.x / 2, area.x + size.x / 2), area.y - size.y / 2 + StatusHeight / 2);
         Lists.Count(page);
+    }
+
+    /// <summary>The middle of the window's inner frame, where the Gameplay page's list is.</summary>
+    private static Vector3 Frame(Transform center) => center.Find("TabPageGameplay/UiSettingMenu").localPosition - new Vector3(0, 2, 0);
+
+    /// <summary>[Sort [Alphabetical v]]  [Show [All v]] over the list: copies of the Graphics settings' dropdowns. A choice is
+    /// saved and the list rebuilt. Built once the page shows: a dropdown that hasn't woken up puts its options in one place.</summary>
+    private static void BuildHeader(UiOptions ui, Transform center, Transform page)
+    {
+        Transform dropdown = center.Find("TabPageAudioVisual/PfUiGraphicSettings/GraphicsGroupTemplate");
+        Transform option = center.Find("TabPageAudioVisual/PfUiGraphicSettings/OptionTemplate");
+        if (page.Find(HeaderName) != null || dropdown == null || option == null)
+            return;
+        var header = new GameObject(HeaderName) { layer = page.gameObject.layer };
+        header.transform.SetParent(page, false);
+        Vector3 frame = Frame(center);
+        header.transform.localPosition = new Vector3(frame.x - FrameWidth / 2, frame.y + FrameHeight / 2 - HeaderHeight / 2, 0);
+        const int depth = 60; // over the list (51) and its scrollbar
+        float x = 24;
+        void Add<T>(string label, ConfigEntry<T> entry, float boxWidth) where T : Enum
+        {
+            AddLabel(center, header.transform, label, x);
+            x += 66;
+            T[] values = (T[])Enum.GetValues(typeof(T));
+            KAWidget box = null;
+            box = Rows.AddDropdown(header.transform, dropdown, option, new Vector3(x + boxWidth / 2, 0, 0), boxWidth, depth,
+                                   values.Select(Text).ToArray(), Array.IndexOf(values, entry.Value), label, i =>
+                                   {
+                                       entry.Value = values[i]; // BepInEx writes the file on every change
+                                       box.SetText(Text(values[i]));
+                                       PopulatePage(ui);
+                                   }, ui);
+            box.transform.parent.name = "Dropdown" + label;
+            x += boxWidth + 30;
+        }
+        Add("Sort", Settings.Order, 254);
+        Add("Show", Settings.Filter, 130);
+    }
+
+    /// <summary>What a choice says: the config file keeps the enum's names, which can't have spaces.</summary>
+    private static string Text<T>(T value) => value is ModOrder.Recent ? "Recently Configured" : value.ToString();
+
+    private static void AddLabel(Transform center, Transform parent, string text, float x)
+    {
+        GameObject copy = Object.Instantiate(center.Find("TabPageGameplay/BtnSettingsTemplate/Label").gameObject, parent);
+        copy.name = "Label" + text;
+        copy.SetActive(true);
+        UILabel label = copy.GetComponent<UILabel>();
+        label.enabled = true; // template widgets are hidden by disabling them
+        label.textID = 0;
+        label.text = text;
+        label.ResetEnglishText();
+        label.pivot = UIWidget.Pivot.Left;
+        label.alignment = NGUIText.Alignment.Left;
+        label.overflowMethod = UILabel.Overflow.ShrinkContent;
+        label.fontSize = 22;
+        label.width = 62;
+        label.height = 36;
+        label.depth = 10;
+        copy.transform.localPosition = new Vector3(x, 0, 0);
+        Lists.Count(copy); // the page is awake by now
     }
 
     /// <summary>[which changes wait for a restart ........ (Restart)] at the bottom of the page. The button is a copy of the
@@ -241,6 +307,7 @@ internal static class ModsTab
         foreach (Transform other in center)
             if (other.name.StartsWith("TabPage")) // the game's three and any other mod's
                 other.gameObject.SetActive(other == page);
+        BuildHeader(ui, center, page);
         PopulatePage(ui);
     }
 
@@ -289,6 +356,7 @@ internal static class ModsTab
         Transform center = ui.transform.Find("Anchor-Center");
         Transform page = center.Find(PageName);
         bool showing = page != null && page.gameObject.activeSelf;
+        Focus.End();
         SeeThrough.Hide(ui, null, false);
         foreach (Transform t in new[] { center.Find("Tabs/" + TabName), page, ui.transform.Find(ModalName) })
             if (t != null)
@@ -300,5 +368,12 @@ internal static class ModsTab
     {
         try { action(); }
         catch (Exception e) { Log.LogError(e); }
+    }
+
+    /// <summary>A check that logs what it throws, and counts as false then.</summary>
+    internal static bool Try(Func<bool> check)
+    {
+        try { return check(); }
+        catch (Exception e) { Log.LogError(e); return false; }
     }
 }

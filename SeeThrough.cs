@@ -15,7 +15,7 @@ internal static class SeeThrough
 {
     /// <summary>What the game puts over everything behind an open popup, normally a light dimming. This one can't be
     /// seen, but at zero NGUI would skip it and let clicks through to the game.</summary>
-    private static readonly Color ClearMask = new(1, 1, 1, 0.02f), UsualMask = new(0.5f, 0.5f, 0.5f, 0.5f);
+    internal static readonly Color ClearMask = new(1, 1, 1, 0.02f), UsualMask = new(0.5f, 0.5f, 0.5f, 0.5f);
 
     // the popup's own frame and its title (copies of the Hotkeys popup's)
     private static readonly string[] Backgrounds = { "Anchor-Center/DBBacking", "Anchor-Center/TxtHeading" };

@@ -206,3 +206,17 @@ register on rows. Fixes (now in `Lists.cs`):
 - **Changing a list's height**: setting `UIPanel.baseClipRegion` makes the scroll view re-apply its scrollbar's value to the
   new size, which moves the rows under the pointer. `Lists.SetHeight` puts them back, and `Lists.Reveal` then scrolls only
   as far as the clicked card needs.
+
+## Step 11 — only the setting being changed; order and filter (works)
+- **Hiding all but one row**: disabling the other `UIWidget`s keeps every place (the grid doesn't move) and NGUI skips the
+  colliders of disabled widgets, so nothing hidden can be clicked. Do it after `KAUI.SetExclusive`: taking input focus again
+  runs `UpdateVisibility`, which turns every widget of the popup's list back on.
+- **Slider press/release**: `UISlider` listens with `UIEventListener.onPress` on its background and thumb, so ours can too.
+  The release is watched with `Input.GetMouseButton(0)`; a toggle's hover with `UICamera.hoveredObject`.
+- **A dropdown filled while its page is inactive** (a `KAUIMenu` that hasn't woken up) puts every option in its parent, all
+  in one spot: the Mods page's dropdowns are built once the page is showing.
+- **A `KAUIDropDownMenu` doesn't update its box**: set its text in `onItemSelected` (or fill `_UpdateItem`).
+- **Config entries of an enum type of our own** can't be bound again after a hot reload (the previous version's enum is
+  another type: `InvalidCastException`). `Settings.Bind` replaces such an entry and keeps its value.
+- Screenshots taken right after a change can show the frame before it, the game runs at ~1 fps while unfocused: wait a
+  second or two before `sod shot`.

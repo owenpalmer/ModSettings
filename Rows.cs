@@ -33,6 +33,7 @@ internal static class Rows
     private static KAUIMenu settingsMenu;
     private static readonly Dictionary<KAWidget, ConfigEntryBase> settingRows = new();
     private static KAWidget capturing;
+    private static string popupMod; // the GUID of the mod whose settings are in the popup
 
     // Every key except "None" and mouse buttons (the click that starts capturing is a mouse button).
     private static readonly KeyCode[] CapturableKeys = ((KeyCode[])Enum.GetValues(typeof(KeyCode)))
@@ -68,6 +69,7 @@ internal static class Rows
         Lists.SetRows(m, Height, Gap);
         settingRows.Clear();
         settingsMenu = m;
+        popupMod = plugin.Metadata.GUID;
         capturing = null;
         KAWidget button = templates.Find("BtnSettingsTemplate").GetComponent<KAWidget>();
         KAWidget toggle = templates.Find("BtnMMO").GetComponent<KAWidget>();
@@ -240,6 +242,14 @@ internal static class Rows
             hit.center = new Vector3(length / 2f, 0, 0);
         }
         UIInput box = AddValueBox(row.transform, new Vector3(left + width - boxWidth / 2, 0, 0), boxWidth, range.whole, fieldStyle);
+        // Only this row shows while the slider is held (a press on the track or on the thumb).
+        foreach (UIWidget part in new UIWidget[] { slider.backgroundWidget, slider.thumb != null ? slider.thumb.GetComponent<UIWidget>() : null })
+            if (part != null)
+                UIEventListener.Get(part.gameObject).onPress += (_, pressed) =>
+                {
+                    if (pressed)
+                        ModsTab.Guard(() => Focus.Begin(row, popupMod, Focus.Pressed));
+                };
 
         double span = range.max - range.min;
         // The Music slider template comes with a fixed step count; floats slide continuously (snapped to 1% below).
@@ -338,8 +348,7 @@ internal static class Rows
         return w;
     }
 
-    /// <summary>[name ........ [value v]] using a copy of the Graphics settings' dropdown (UiGraphicSettingItem,
-    /// whose Update closes the list on Cancel or a click elsewhere), widened for enum names.</summary>
+    /// <summary>[name ........ [value v]]: a dropdown (<see cref="AddDropdown"/>) of the enum's names.</summary>
     private static void AddDropdownRow(UiSettingsMenu m, KAWidget template, Transform dropdownTemplate, Transform optionTemplate,
                                        string name, ConfigEntryBase entry)
     {
@@ -348,12 +357,31 @@ internal static class Rows
         PlaceName(m, row.transform.Find("Label").GetComponent<UILabel>());
         (float left, float boxWidth) = ControlArea(m);
 
+        Array values = Enum.GetValues(entry.SettingType);
+        string[] names = values.Cast<object>().Select(v => v.ToString()).ToArray();
         // A child of the row widget, so it registers with the row rather than as a list item.
-        Transform item = Object.Instantiate(dropdownTemplate.gameObject, row.transform).transform;
+        KAWidget valueBox = null;
+        valueBox = AddDropdown(row.transform, dropdownTemplate, optionTemplate, new Vector3(left + boxWidth / 2, 0, 0), boxWidth,
+                               m.GetComponent<UIPanel>().depth + 3, names, Array.IndexOf(values, entry.BoxedValue), entry.Definition.Key, i =>
+                               {
+                                   Set(entry, values.GetValue(i));
+                                   valueBox.SetText(entry.BoxedValue.ToString());
+                               }, m);
+    }
+
+    /// <summary>A copy of the Graphics settings' dropdown (UiGraphicSettingItem, whose Update closes the list on Cancel or a
+    /// click elsewhere): a box saying the choice, <paramref name="width"/> wide, whose options list sorts at
+    /// <paramref name="depth"/>. Returns the box, whose text is the choice. <paramref name="chosen"/> gets the index picked;
+    /// <paramref name="host"/> runs a coroutine that closes the list once it has started.</summary>
+    internal static KAWidget AddDropdown(Transform parent, Transform dropdownTemplate, Transform optionTemplate, Vector3 position, float boxWidth,
+                                         int depth, string[] options, int current, string name, Action<int> chosen,
+                                         MonoBehaviour host)
+    {
+        Transform item = Object.Instantiate(dropdownTemplate.gameObject, parent).transform;
         item.name = "Dropdown";
-        item.localPosition = new Vector3(left + boxWidth / 2, 0, 0);
+        item.localPosition = position;
         var setting = item.GetComponent<UiGraphicSettingItem>();
-        setting.Init(default, entry.Definition.Key); // wires the close-on-click-elsewhere behaviour
+        setting.Init(default, name); // wires the close-on-click-elsewhere behaviour
         setting.SetVisibility(true); // the template is a hidden widget, which disables everything under it
 
         item.Find("TxtOption")?.gameObject.SetActive(false); // the row label names the setting
@@ -379,9 +407,8 @@ internal static class Rows
         arrowCol.center = new Vector3(-arrowX, 0, 0);
         arrowCol.size = new Vector3(boxWidth, DropdownHeight, 1);
 
-        // The list: above our list and scrollbar, as wide as the box, using a widened option template.
+        // The list: above whatever is under it, as wide as the box, using a widened option template.
         KAUIDropDownMenu dropdown = item.GetComponentInChildren<KAUIDropDownMenu>(true);
-        int depth = m.GetComponent<UIPanel>().depth + 3;
         foreach (UIPanel panel in item.Find("Options").GetComponentsInChildren<UIPanel>(true))
             panel.depth = depth;
         UIPanel listPanel = dropdown.GetComponent<UIPanel>();
@@ -397,42 +424,49 @@ internal static class Rows
         option.GetComponent<BoxCollider>().size = new Vector3(boxWidth - 6, 30, 1);
         dropdown._Template = option.GetComponent<KAWidget>();
 
-        var values = new Dictionary<KAWidget, object>();
-        foreach (object v in Enum.GetValues(entry.SettingType))
+        var indices = new Dictionary<KAWidget, int>();
+        for (int i = 0; i < options.Length; i++)
         {
-            KAWidget w = dropdown.AddWidget(v.ToString());
-            w.SetText(v.ToString());
-            values[w] = v;
+            KAWidget w = dropdown.AddWidget(options[i]);
+            w.SetText(options[i]);
+            indices[w] = i;
         }
-        valueBox.GetComponent<KAWidget>().SetText(entry.BoxedValue.ToString());
+        KAWidget box = valueBox.GetComponent<KAWidget>();
+        box.SetText(current >= 0 && current < options.Length ? options[current] : "");
         // Start closed. The new list and options run Start on the next frame and show themselves (and
         // UpdateState(false) is a no-op while the list already counts as hidden), so close it afterwards.
-        m.StartCoroutine(CloseAfterStart(dropdown));
+        host.StartCoroutine(CloseAfterStart(dropdown)); // something active: the dropdown may be on a page not yet shown
         dropdown.onItemSelected += (w, _) =>
         {
-            if (!values.TryGetValue(w, out object v))
-                return;
-            Set(entry, v);
-            valueBox.GetComponent<KAWidget>().SetText(entry.BoxedValue.ToString());
+            if (indices.TryGetValue(w, out int i))
+                ModsTab.Guard(() => chosen(i));
         };
+        return box;
     }
 
     /// <summary>KAUIDropDownMenu.UpdateState postfix, for the dropdowns in our popup: puts the options under the box, or above
     /// it where the settings list would cut them off. Closed, they shouldn't add to what the list can scroll to.</summary>
     internal static void DropdownPostfix(KAUIDropDownMenu __instance, bool isDropped)
     {
-        if (settingsMenu == null || !__instance.transform.IsChildOf(settingsMenu.transform))
+        Transform options = __instance.transform.parent;
+        bool inPopup = settingsMenu != null && __instance.transform.IsChildOf(settingsMenu.transform);
+        if (!inPopup && options?.parent?.parent?.name != ModsTab.HeaderName)
             return;
         UIPanel panel = __instance.GetComponent<UIPanel>();
         panel.enabled = isDropped;
-        settingsMenu.GetComponent<UIScrollView>().InvalidateBounds();
+        if (inPopup)
+            settingsMenu.GetComponent<UIScrollView>().InvalidateBounds();
         if (!isDropped)
             return;
-        Transform options = __instance.transform.parent, view = settingsMenu.transform.parent; // the list itself moves when it scrolls
         Vector4 clip = panel.baseClipRegion;
         float height = Mathf.Min(clip.w, __instance.GetNumItems() * __instance.GetComponentInChildren<KAUIMenuGrid>(true).cellHeight);
-        float bottom = view.InverseTransformPoint(options.parent.position).y - DropdownHeight / 2 - height;
-        bool fits = bottom > -settingsMenu.GetComponent<UIPanel>().baseClipRegion.w / 2;
+        bool fits = true; // the Mods page's are at its top
+        if (inPopup)
+        {
+            Transform view = settingsMenu.transform.parent; // the list itself moves when it scrolls
+            float bottom = view.InverseTransformPoint(options.parent.position).y - DropdownHeight / 2 - height;
+            fits = bottom > -settingsMenu.GetComponent<UIPanel>().baseClipRegion.w / 2;
+        }
         float top = panel.transform.localPosition.y + panel.clipOffset.y + clip.y + clip.w / 2; // the first option's, in their holder
         options.localPosition = new Vector3(options.localPosition.x, (fits ? -DropdownHeight / 2 : DropdownHeight / 2 + height) - top,
                                             options.localPosition.z);
@@ -541,11 +575,13 @@ internal static class Rows
             w.transform.Find(icon)?.gameObject.SetActive(false);
     }
 
-    /// <summary>Changes a setting and saves it. BepInEx's own entries save themselves; the ones another mod made (Config
+    /// <summary>Changes a setting, saves it and notes when its mod was configured. BepInEx's own entries save themselves; the ones another mod made (Config
     /// Tweaks' for First Person) only change, and would be back to the old value after a restart.</summary>
     private static void Set(ConfigEntryBase entry, object value)
     {
         entry.BoxedValue = value;
+        if (popupMod != null)
+            Settings.MarkConfigured(popupMod); // for the Mods page's Recent order
         if (entry.GetType().Assembly != typeof(ConfigEntryBase).Assembly && entry.ConfigFile.SaveOnConfigSet)
             entry.ConfigFile.Save();
     }
@@ -602,6 +638,7 @@ internal static class Rows
             Step(w, entry);
         }
         w.SetText(Value(entry));
+        Focus.Begin(w, popupMod, Focus.Hovering(w)); // only this row, until the mouse leaves it
     }
 
     /// <summary>Numbers: the click's side of the button decides the direction.</summary>

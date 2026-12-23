@@ -42,7 +42,9 @@ internal static class ModCards
     private static bool compact; // the view the cards are built for
 
     /// <summary>Whether the view was changed since the cards were built.</summary>
-    public static bool Outdated => compact != Settings.CompactView.Value;
+    public static bool Outdated => compact != Settings.CompactView.Value ||
+                                   (Settings.Order.Value == ModOrder.Recent && configured != Settings.LastConfigured.Value);
+    private static string configured; // the configuration times the order was built from
 
     public static void Populate(UiSettingsMenu m, Transform center, UILabel statusLabel, GameObject restart)
     {
@@ -65,8 +67,24 @@ internal static class ModCards
         };
 
         mods = Switches.Scan();
-        foreach (Switches.Mod mod in mods.OrderBy(x => x.Name))
+        configured = Settings.LastConfigured.Value;
+        IEnumerable<Switches.Mod> shown = Settings.Filter.Value switch
+        {
+            ModFilter.Enabled => mods.Where(x => !x.WantOff),
+            ModFilter.Disabled => mods.Where(x => x.WantOff),
+            _ => mods,
+        };
+        shown = Settings.Order.Value == ModOrder.Recent
+            ? shown.OrderByDescending(x => Settings.Configured(x.Guid)).ThenBy(x => x.Name)
+            : shown.OrderBy(x => x.Name);
+        foreach (Switches.Mod mod in shown)
             cards[mod] = AddCard(m, template, parts, mod);
+        if (cards.Count == 0)
+        {
+            KAWidget note = Rows.AddButton(m, template, "NoMods", Settings.Filter.Value == ModFilter.Disabled ? "No mods are off" : "No mods are on");
+            note.transform.Find("Background")?.gameObject.SetActive(false);
+            Rows.SetLabelColor(note, DescriptionColor);
+        }
         Refresh();
     }
 
