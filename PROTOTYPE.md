@@ -211,6 +211,15 @@ register on rows. Fixes (now in `Lists.cs`):
 - **Hiding all but one row**: disabling the other `UIWidget`s keeps every place (the grid doesn't move) and NGUI skips the
   colliders of disabled widgets, so nothing hidden can be clicked. Do it after `KAUI.SetExclusive`: taking input focus again
   runs `UpdateVisibility`, which turns every widget of the popup's list back on.
+- **A hidden window kept input focus** (found 2026-12-22 on the Windows PC: the Settings window wouldn't close and no UI
+  answered). Escape closes the popup (its `_BackButtonName` is `BtnClose`), and it works while a toggle shows alone, since
+  hiding only disables the X's widgets. `UiHotkeys.SetVisibility(false)` gave up the focus, then our postfix ended Focus,
+  which re-applied the eye's look, i.e. `RemoveExclusive` + `SetExclusive(popup)` on the still-active popup, and only then
+  deactivated it. KAUI's exclusive stack keeps inactive windows (it only purges destroyed ones), and `KAUICamera` sends
+  clicks to `_GlobalExclusiveUI` and its children alone, so a hidden popup on top made every window deaf. GOTCHA:
+  never call `SetExclusive` for a window that is closing or hidden. The close postfix deactivates first, ends Focus, and
+  calls `RemoveExclusive` last; `SeeThrough.Apply` refuses a popup that isn't visible. To check a stuck game: read
+  `KAUI.mExclusiveUIList` (private static) for an inactive entry; `KAUI.RemoveExclusive(thatWindow)` frees it.
 - **Slider press/release**: `UISlider` listens with `UIEventListener.onPress` on its background and thumb, so ours can too.
   The release is watched with `Input.GetMouseButton(0)`; a toggle's hover with `UICamera.hoveredObject`.
 - **A dropdown filled while its page is inactive** (a `KAUIMenu` that hasn't woken up) puts every option in its parent, all

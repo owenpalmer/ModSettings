@@ -65,6 +65,8 @@ internal static class SeeThrough
     public static void Apply(UiOptions ui, UiHotkeys popup, string mod)
     {
         bool on = HiddenFor().Contains(mod);
+        if (!popup.gameObject.activeInHierarchy || !popup.GetVisibility())
+            return; // input focus for a closed popup would leave every window deaf (it stays on KAUI's exclusive stack)
         KAUI.RemoveExclusive(popup); // or it would keep the mask it has
         KAUI.SetExclusive(popup, on ? ClearMask : UsualMask);
         Hide(ui, popup.transform, on);

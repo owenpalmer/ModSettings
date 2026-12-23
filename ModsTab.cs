@@ -101,8 +101,12 @@ internal static class ModsTab
     {
         if (__instance.name != ModalName || inVisible)
             return;
-        Focus.End();
+        // Inactive first: Focus.End re-applies the eye's look, which takes input focus again (SetExclusive) while the
+        // popup is still up. Ending Focus after UiHotkeys gave up the focus left a hidden window exclusive, and every
+        // other window deaf (Escape while a toggle showed alone did it).
         __instance.gameObject.SetActive(false);
+        Focus.End();
+        KAUI.RemoveExclusive(__instance); // whatever ran in between, a hidden popup must not keep input focus
         if (__instance.GetComponentInParent<UiOptions>(true) is not { } ui)
             return;
         SeeThrough.Hide(ui, __instance.transform, false);
